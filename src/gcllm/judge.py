@@ -177,8 +177,8 @@ class Options:
 
 def _ask(
     backend: Backend, text: str, criteria: tuple[Criterion, ...], max_tokens: int, sample: int
-) -> dict[str, float | None]:
-    """One judge call: a score per criterion (None where the reply was unusable)."""
+) -> dict[str, tuple[float | None, str]]:
+    """One judge call: a score (None where the reply was unusable) and a reason per criterion."""
     request = Request(
         system=SYSTEM,
         user=text,
@@ -191,38 +191,41 @@ def _ask(
         reply = json.loads(backend.generate(request).text)
     except ValueError:
         reply = {}
-    scores: dict[str, float | None] = {}
+    answers: dict[str, tuple[float | None, str]] = {}
     for item in criteria:
         entry = reply.get(item.name) if isinstance(reply, dict) else None
-        answer = entry.get("answer") if isinstance(entry, dict) else None
-        scores[item.name] = normalize(item, answer)
-    return scores
+        entry = entry if isinstance(entry, dict) else {}
+        answers[item.name] = (normalize(item, entry.get("answer")), str(entry.get("reason", "")))
+    return answers
 
 
 def judge_message(
     backend: Backend, rubric: Rubric, change: str, message: str, options: Options
 ) -> dict[str, Any]:
-    """Grade one message: per-criterion scores, the agreement between samples, and a total."""
+    """Grade one message: per-criterion scores, reasons and agreement, and a total."""
     groups = [(c,) for c in rubric.criteria] if rubric.individual else [rubric.criteria]
-    answers: dict[str, list[float]] = {c.name: [] for c in rubric.criteria}
+    answers: dict[str, list[tuple[float, str]]] = {c.name: [] for c in rubric.criteria}
     for sample in range(options.samples):
         for group in groups:
             text = build_prompt(change, message, group)
-            scores = _ask(backend, text, group, options.max_tokens, sample)
-            for name, score in scores.items():
+            for name, (score, reason) in _ask(
+                backend, text, group, options.max_tokens, sample
+            ).items():
                 if score is not None:
-                    answers[name].append(score)
-    if any(not values for values in answers.values()):
+                    answers[name].append((score, reason))
+    if any(not valid for valid in answers.values()):
         raise BackendError("the judge gave no valid answer for a criterion")
     criteria: dict[str, Any] = {}
     scores: dict[str, float] = {}
-    for name, values in answers.items():
+    for name, valid in answers.items():
+        values = [score for score, _ in valid]
         scores[name] = median(values)
         agreeing = sum(abs(v - scores[name]) < 0.5 for v in values)
         criteria[name] = {
             "score": scores[name],
             "samples": values,
             "agreement": agreeing / len(values),
+            "reasons": [reason for _, reason in valid],
         }
     return {"criteria": criteria, "score": aggregate(rubric, scores)}
 

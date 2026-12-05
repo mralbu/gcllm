@@ -160,6 +160,9 @@ def test_judge_labels_each_turn_once(judged: FakeBackend) -> None:
     assert {label["turn_id"] for label in labels} == {t.turn_id for t in Store().turns()}
     assert run("judge")[1] == "labelled 0, failed 0, already labelled 2\n"
     assert len(judged.requests) == 2
+    shown = json.loads(run("logs", "show", labels[0]["turn_id"][:8])[1])
+    assert shown["message"] == "Update app"
+    assert shown["labels"][0]["criteria"]["accurate"]["reasons"] == ["r"]
 
 
 def test_judge_limit_and_source(judged: FakeBackend) -> None:

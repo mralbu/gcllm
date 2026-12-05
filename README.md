@@ -123,8 +123,11 @@ for your own analysis.
 
 A judge this small is a rough instrument. In a spot check, the 4B judge scored hand-written
 messages 1.0 and the same messages moved onto other commits 0.2, where a 1.7B judge could not
-tell them apart; that is 15 judgments, not a calibration. Before trusting an average, look at
-what your accepted and declined messages score.
+tell them apart; that is 15 judgments, not a calibration. On 24 further messages it rejected
+wrong ones but its three criteria always agreed with each other, and it passed true but thin
+messages such as "Add benchmarks". Each label keeps the judge's reasons: read some with
+`gcllm logs show ID`, and look at what your accepted and declined messages score, before
+trusting an average.
 
 ## Harbor datasets
 

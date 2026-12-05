@@ -29,7 +29,7 @@ list every option.
 | `serve --model PATH` | Run the model server in the foreground |
 | `import [REPO] [--author A] [--all-authors] [-n N] [--since DATE]` | Record a repository's existing commits as turns, with the messages people wrote |
 | `logs list [-n N] [--source S] [--outcome O]` | List the newest turns |
-| `logs show TURN_ID` | Print one turn as JSON (the id may be a prefix) |
+| `logs show TURN_ID` | Print one turn as JSON, with its judge labels and the judge's reasons (the id may be a prefix) |
 | `logs stats` | Counts, acceptance and edit rates, latency |
 | `judge [-n N] [--source S] [--rubric FILE] [--samples N]` | Label turns with an LLM judge; labelled turns are skipped |
 | `judge --backend openai --base-url URL --model ID` | Judge with an OpenAI-compatible server instead of the local judge model |

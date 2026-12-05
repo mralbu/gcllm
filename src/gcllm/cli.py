@@ -448,12 +448,14 @@ def logs_list(limit: int, source: str | None, outcome: str | None) -> None:
 @logs_group.command(name="show")
 @click.argument("turn_id")
 def logs_show(turn_id: str) -> None:
-    """Print one turn as JSON (TURN_ID may be a prefix)."""
+    """Print one turn and its judge labels as JSON (TURN_ID may be a prefix)."""
+    store = Store()
     try:
-        turn = logs.find(Store().turns(), turn_id)
+        turn = logs.find(store.turns(), turn_id)
     except ERRORS as err:
         raise click.ClickException(str(err)) from err
-    click.echo(json.dumps(asdict(turn), indent=2, ensure_ascii=False))
+    labels = [label for label in store.labels() if label["turn_id"] == turn.turn_id]
+    click.echo(json.dumps({**asdict(turn), "labels": labels}, indent=2, ensure_ascii=False))
 
 
 @logs_group.command(name="stats")

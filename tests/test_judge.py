@@ -145,7 +145,12 @@ def test_accuracy_weighs_double() -> None:
     backend = FakeBackend(reply(accurate="no", main_change="yes", specific="yes"))
     graded = judge.judge_message(backend, RUBRIC, "Diff:\n+x", "Update app", OPTIONS)
     assert graded["score"] == pytest.approx(0.5)
-    assert graded["criteria"]["accurate"] == {"score": 0.0, "samples": [0.0], "agreement": 1.0}
+    assert graded["criteria"]["accurate"] == {
+        "score": 0.0,
+        "samples": [0.0],
+        "agreement": 1.0,
+        "reasons": ["because"],
+    }
 
 
 def test_one_call_grades_every_criterion_deterministically() -> None:

@@ -1,0 +1,19 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: 545fa35
+_src_path: gh:mralbu/copier-templates
+author_email: 1636597+mralbu@users.noreply.github.com
+author_name: mralbu
+benchmarks: false
+cli: true
+cli_name: gcllm
+description: Local LLM commit messages, with logs, judge labels and Harbor dataset
+    export.
+direnv: true
+github_actions: true
+github_user: mralbu
+license: MIT
+package_name: gcllm
+project_name: gcllm
+pypi: false
+python_version: '3.13'
+template: python

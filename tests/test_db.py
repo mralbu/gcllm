@@ -193,3 +193,134 @@ def test_datasette_command_resolution(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(shutil, "which", lambda _: None)
     with pytest.raises(db.DatabaseError, match="neither `datasette` nor `uvx`"):
         db.datasette_command(db_file)
+
+
+def test_inspect_recent_and_detail_missing_does_not_create_file(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.db"
+    assert db.inspect_recent_commits(missing) == []
+    assert db.inspect_commit_detail(missing) is None
+    assert db.inspect_commit_detail(missing, 1) is None
+    assert not missing.exists()
+
+
+def test_recent_commits_and_detail_queries(tmp_path: Path) -> None:
+    path = tmp_path / "inspect.db"
+    with Database(path) as database:
+        c1 = database.insert_commit(
+            source="import",
+            repo="alpha",
+            sha="1111111",
+            diff_stat="a.py | 1 +",
+            diff="+a = 1",
+            human_message="feat: add alpha",
+            created_at="2026-01-01T10:00:00+00:00",
+        )
+        c2 = database.insert_commit(
+            source="live",
+            repo="beta",
+            sha="2222222",
+            diff_stat="b.py | 2 +-",
+            diff="-b = 1\n+b = 2",
+            human_message="fix: update beta",
+            created_at="2026-01-02T10:00:00+00:00",
+        )
+        assert c1 is not None
+        assert c2 is not None
+        r1 = database.insert_run(
+            commit_id=c2,
+            model="m1",
+            prompt_name="commit",
+            prompt_sha="abcdef1234",
+            draft="fix: tweak beta",
+            latency_ms=110,
+            outcome="edited",
+        )
+        # Adding a later eval run must not hide the live commit's edited outcome.
+        r2 = database.insert_run(
+            commit_id=c2,
+            model="m2",
+            prompt_name="commit",
+            prompt_sha="abcdef1234",
+            draft="fix: update beta",
+            latency_ms=150,
+            outcome="eval",
+        )
+        database.upsert_grade(
+            run_id=r1, grader="rule", passed=True, score=1.0, details={"failures": []}
+        )
+        database.upsert_grade(
+            run_id=r2, grader="human", passed=True, score=1.0, details={"note": "exact"}
+        )
+
+        recent = database.recent_commits()
+        assert [c.id for c in recent] == [c2, c1]
+        assert recent[0].latest_outcome == "edited"
+        assert recent[0].run_count == 2
+        assert recent[1].latest_outcome is None
+        assert recent[1].run_count == 0
+
+        assert [c.id for c in database.recent_commits(source="import")] == [c1]
+        assert [c.id for c in database.recent_commits(repo="beta")] == [c2]
+        assert [c.id for c in database.recent_commits(model="m2")] == [c2]
+        assert database.recent_commits(model="unknown") == []
+
+        latest = database.commit_detail()
+        assert latest is not None
+        assert latest.id == c2
+        assert len(latest.runs) == 2
+        assert latest.runs[0].grades[0].grader == "rule"
+        assert latest.runs[1].grades[0].details == {"note": "exact"}
+
+        first = database.commit_detail(c1)
+        assert first is not None
+        assert first.runs == ()
+        assert database.commit_detail(9999) is None
+
+
+@given(
+    records=st.lists(
+        st.tuples(
+            st.sampled_from(["live", "import"]),
+            st.sampled_from(["repo-a", "repo-b"]),
+            st.integers(min_value=1, max_value=28),
+        ),
+        min_size=0,
+        max_size=15,
+    ),
+    limit=st.integers(min_value=1, max_value=10),
+    source_filter=st.sampled_from([None, "live", "import"]),
+    repo_filter=st.sampled_from([None, "repo-a", "repo-b"]),
+)
+def test_recent_commits_ordering_and_filter_invariants(
+    records: list[tuple[str, str, int]],
+    limit: int,
+    source_filter: str | None,
+    repo_filter: str | None,
+) -> None:
+    with tempfile.TemporaryDirectory() as tmp, Database(Path(tmp) / "prop.db") as database:
+        inserted: list[tuple[str, int, str, str]] = []
+        for idx, (source, repo, day) in enumerate(records):
+            created_at = f"2026-01-{day:02d}T12:00:00+00:00"
+            cid = database.insert_commit(
+                source=source,
+                repo=repo,
+                sha=f"sha-{idx}",
+                diff_stat="a.py | 1 +",
+                diff="+x = 1",
+                human_message=f"feat: commit {idx}",
+                created_at=created_at,
+            )
+            assert cid is not None
+            inserted.append((created_at, cid, source, repo))
+
+        expected = [
+            cid
+            for created_at, cid, source, repo in sorted(
+                inserted, key=lambda item: (item[0], item[1]), reverse=True
+            )
+            if (source_filter is None or source == source_filter)
+            and (repo_filter is None or repo == repo_filter)
+        ][:limit]
+
+        actual = database.recent_commits(limit=limit, source=source_filter, repo=repo_filter)
+        assert [c.id for c in actual] == expected

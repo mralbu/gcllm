@@ -103,6 +103,54 @@ class ClearResult:
     grades: int = 0
 
 
+@dataclass(frozen=True)
+class CommitSummary:
+    id: int
+    source: str
+    repo: str
+    sha: str | None
+    created_at: str
+    human_message: str | None
+    latest_draft: str | None
+    latest_outcome: str | None
+    run_count: int
+
+
+@dataclass(frozen=True)
+class GradeDetail:
+    grader: str
+    passed: bool
+    score: float
+    details: dict[str, Any]
+    created_at: str
+
+
+@dataclass(frozen=True)
+class RunDetail:
+    id: int
+    model: str
+    prompt_name: str
+    prompt_sha: str
+    draft: str
+    latency_ms: int
+    outcome: str
+    created_at: str
+    grades: tuple[GradeDetail, ...]
+
+
+@dataclass(frozen=True)
+class CommitDetail:
+    id: int
+    source: str
+    repo: str
+    sha: str | None
+    created_at: str
+    diff_stat: str
+    diff: str
+    human_message: str | None
+    runs: tuple[RunDetail, ...]
+
+
 def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -337,6 +385,135 @@ class Database:
         self.conn.execute("VACUUM")
         return ClearResult(commits=commits, runs=runs, grades=grades)
 
+    def recent_commits(
+        self,
+        *,
+        limit: int = 20,
+        source: str | None = None,
+        repo: str | None = None,
+        model: str | None = None,
+    ) -> list[CommitSummary]:
+        """Return recent commits with their primary run summary, newest first."""
+        sql = """
+            SELECT
+                c.id,
+                c.source,
+                c.repo,
+                c.sha,
+                c.created_at,
+                c.human_message,
+                (SELECT r.draft FROM runs r
+                 WHERE r.commit_id = c.id
+                 ORDER BY (r.outcome = 'eval') ASC, r.id DESC LIMIT 1) AS latest_draft,
+                (SELECT r.outcome FROM runs r
+                 WHERE r.commit_id = c.id
+                 ORDER BY (r.outcome = 'eval') ASC, r.id DESC LIMIT 1) AS latest_outcome,
+                (SELECT COUNT(*) FROM runs r WHERE r.commit_id = c.id) AS run_count
+            FROM commits c
+            WHERE 1 = 1
+        """
+        params: list[Any] = []
+        if source is not None:
+            sql += " AND c.source = ?"
+            params.append(source)
+        if repo is not None:
+            sql += " AND c.repo = ?"
+            params.append(repo)
+        if model is not None:
+            sql += " AND EXISTS (SELECT 1 FROM runs r WHERE r.commit_id = c.id AND r.model = ?)"
+            params.append(model)
+        sql += " ORDER BY c.created_at DESC, c.id DESC LIMIT ?"
+        params.append(limit)
+        rows = self.conn.execute(sql, params).fetchall()
+        return [
+            CommitSummary(
+                id=int(r["id"]),
+                source=str(r["source"]),
+                repo=str(r["repo"]),
+                sha=r["sha"],
+                created_at=str(r["created_at"]),
+                human_message=r["human_message"],
+                latest_draft=r["latest_draft"],
+                latest_outcome=r["latest_outcome"],
+                run_count=int(r["run_count"]),
+            )
+            for r in rows
+        ]
+
+    def _grades_for_commit(self, commit_id: int) -> dict[int, tuple[GradeDetail, ...]]:
+        rows = self.conn.execute(
+            """
+            SELECT g.run_id, g.grader, g.passed, g.score, g.details_json, g.created_at
+            FROM grades g
+            JOIN runs r ON r.id = g.run_id
+            WHERE r.commit_id = ?
+            ORDER BY g.id ASC
+            """,
+            (commit_id,),
+        ).fetchall()
+        grouped: dict[int, list[GradeDetail]] = {}
+        for r in rows:
+            parsed = json.loads(r["details_json"])
+            details = parsed if isinstance(parsed, dict) else {}
+            grouped.setdefault(int(r["run_id"]), []).append(
+                GradeDetail(
+                    grader=str(r["grader"]),
+                    passed=bool(r["passed"]),
+                    score=float(r["score"]),
+                    details=details,
+                    created_at=str(r["created_at"]),
+                )
+            )
+        return {rid: tuple(items) for rid, items in grouped.items()}
+
+    def commit_detail(self, commit_id: int | None = None) -> CommitDetail | None:
+        """Return a single commit with all its runs and grades (latest if `commit_id` is None)."""
+        if commit_id is None:
+            row = self.conn.execute(
+                "SELECT * FROM commits ORDER BY created_at DESC, id DESC LIMIT 1"
+            ).fetchone()
+        else:
+            row = self.conn.execute("SELECT * FROM commits WHERE id = ?", (commit_id,)).fetchone()
+        if row is None:
+            return None
+
+        cid = int(row["id"])
+        run_rows = self.conn.execute(
+            """
+            SELECT id, model, prompt_name, prompt_sha, draft, latency_ms, outcome, created_at
+            FROM runs
+            WHERE commit_id = ?
+            ORDER BY id ASC
+            """,
+            (cid,),
+        ).fetchall()
+        grades_map = self._grades_for_commit(cid)
+        runs = tuple(
+            RunDetail(
+                id=int(r["id"]),
+                model=str(r["model"]),
+                prompt_name=str(r["prompt_name"]),
+                prompt_sha=str(r["prompt_sha"]),
+                draft=str(r["draft"]),
+                latency_ms=int(r["latency_ms"]),
+                outcome=str(r["outcome"]),
+                created_at=str(r["created_at"]),
+                grades=grades_map.get(int(r["id"]), ()),
+            )
+            for r in run_rows
+        )
+        return CommitDetail(
+            id=cid,
+            source=str(row["source"]),
+            repo=str(row["repo"]),
+            sha=row["sha"],
+            created_at=str(row["created_at"]),
+            diff_stat=str(row["diff_stat"]),
+            diff=str(row["diff"]),
+            human_message=row["human_message"],
+            runs=runs,
+        )
+
 
 def inspect_stats(path: Path) -> DbStats:
     """Inspect database stats without creating the file if it does not exist."""
@@ -353,6 +530,29 @@ def inspect_stats(path: Path) -> DbStats:
         )
     with Database(path) as database:
         return database.stats()
+
+
+def inspect_recent_commits(
+    path: Path,
+    *,
+    limit: int = 20,
+    source: str | None = None,
+    repo: str | None = None,
+    model: str | None = None,
+) -> list[CommitSummary]:
+    """Return recent commits without creating the database file if it does not exist."""
+    if not path.is_file():
+        return []
+    with Database(path) as database:
+        return database.recent_commits(limit=limit, source=source, repo=repo, model=model)
+
+
+def inspect_commit_detail(path: Path, commit_id: int | None = None) -> CommitDetail | None:
+    """Return a commit detail without creating the database file if it does not exist."""
+    if not path.is_file():
+        return None
+    with Database(path) as database:
+        return database.commit_detail(commit_id)
 
 
 def datasette_command(path: Path, *, open_browser: bool = True) -> list[str]:

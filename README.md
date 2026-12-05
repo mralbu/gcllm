@@ -24,6 +24,8 @@ gcllm                              # uses $GCLLM_MODEL, config.toml, or gemini/g
 gcllm -m qwen3:1.7b                # any model `llm` knows
 gcllm -p ./my-prompt.md            # custom system prompt
 gcllm --no-log                     # skip SQLite logging
+gcllm draft                        # print a draft for staged changes without committing
+git diff HEAD~1 | gcllm draft      # draft a message for any piped diff
 gcllm split                        # group working-tree files into atomic commits
 gcllm split --dry-run              # preview the split plan without committing
 ```

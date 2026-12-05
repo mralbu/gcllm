@@ -8,13 +8,14 @@ description: Draft git commit messages via `llm`, log outcomes to SQLite, and be
 ## Commands
 
 - `gcllm [-m MODEL] [-p PROMPT] [--no-log] [--db PATH]` — Draft a commit message for staged changes, prompt to accept (`y`), edit (`e`), or abort (`n`/`a`, default `n`, configurable via `default_action`), and log the outcome (`accepted`, `edited`, or `aborted`).
+- `gcllm draft [-m MODEL] [-p PROMPT]` — Draft a commit message to stdout from piped stdin (e.g. `git diff HEAD~1 | gcllm draft`) or staged changes when stdin is a TTY, without committing or logging.
 - `gcllm split [-m MODEL] [-p PROMPT] [--dry-run] [-y|--yes]` — Inspect all working-tree changes (staged, unstaged, and untracked), propose a file-level sequence of atomic commits, and confirm once before staging and committing each group.
 - `gcllm evals import [REPOS...] [--limit 100] [--author TEXT] [--all-authors]` — Import historical commits into SQLite.
 - `gcllm evals run -m MODEL [-p PROMPT] [--limit N]` — Evaluate `MODEL` on all commits not yet evaluated for `(MODEL, PROMPT)` and run deterministic Conventional Commits checks.
 - `gcllm evals review [-m MODEL] [--limit 25]` — Interactively hand-label drafts (`y`/`n` + note) for error analysis and judge calibration.
 - `gcllm evals judge [-m JUDGE_MODEL] [-p PROMPT] [--limit N]` — Grade ungraded runs with an LLM judge and print agreement against human reviews.
 - `gcllm evals report [--csv FILE]` — Print (and optionally export) a `model x prompt` summary table.
-- `gcllm evals db path | stats | datasette [--no-open] | shell | clear (--grader G | --model M | --all) [-y]` — Inspect, query, or selectively clear the SQLite evaluation database.
+- `gcllm evals db path | stats | log [-n 20] [--source live|import] [--repo NAME] [-m MODEL] | show [COMMIT_ID] [--diff] | datasette [--no-open] | shell | clear (--grader G | --model M | --all) [-y]` — Inspect, query, or selectively clear the SQLite evaluation database.
 - `gcllm config path | show | init [--prompts] [-y] | edit | prompt [NAME]` — Inspect, initialize/reset (optionally copying editable prompts), or edit `~/.config/gcllm/config.toml`, or print a prompt.
 - `gcllm completions <bash|zsh|fish>` — Print shell completion script.
 - `gcllm skill [--install] [--skills-dir DIR]` — Print (or install) this agent skill guide.

@@ -24,7 +24,8 @@ class ImportOptions:
 
 
 def _turn(repo: Path, entry: gitops.HistoryEntry, change: gitops.Change, config: Config) -> Turn:
-    built = prompt.build(change, config.server.n_ctx, [])
+    # Only the description of the change is kept: no model wrote this message.
+    built = prompt.build(change, prompt.Limits(config.server.n_ctx), [])
     return Turn(
         turn_id=new_id(),
         session_id=new_id(),
@@ -43,7 +44,6 @@ def _turn(repo: Path, entry: gitops.HistoryEntry, change: gitops.Change, config:
         outcome="human",
         final_message=entry.message,
         commit_sha=entry.sha,
-        prompt_version=prompt.PROMPT_VERSION,
     )
 
 

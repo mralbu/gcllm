@@ -5,10 +5,11 @@ from typing import Any
 
 import pytest
 
-from gcllm import daemon
+from gcllm import daemon, speed
 from gcllm.backends import BackendError, Request
 from gcllm.backends.local import LocalBackend, call
 from gcllm.config import ServerConfig
+from gcllm.speed import Speed
 
 
 class EchoEngine:
@@ -16,7 +17,15 @@ class EchoEngine:
         user = request["messages"][-1]["content"]
         if user == "too long":
             return {"ok": False, "code": "context", "error": "does not fit"}
-        return {"ok": True, "text": f"echo {user}", "prompt_tokens": 3, "completion_tokens": 2}
+        return {
+            "ok": True,
+            "text": f"echo {user}",
+            "prompt_tokens": 3,
+            "completion_tokens": 20,
+            "prompt_evaluated": 800,
+            "prompt_ms": 1000,
+            "completion_ms": 250,
+        }
 
 
 @pytest.fixture
@@ -56,6 +65,29 @@ def test_ping_and_generate(server: Path, model: Path) -> None:
     assert status["model"] == "tiny.gguf"
     result = local.generate(Request("system", "hello", max_tokens=8))
     assert (result.text, result.prompt_tokens, result.model) == ("echo hello", 3, "tiny.gguf")
+    assert (result.prompt_evaluated, result.prompt_ms, result.completion_ms) == (800, 1000, 250)
+    assert result.latency_ms >= 0
+
+
+def test_the_backend_learns_its_speed_and_budgets_from_it(server: Path, model: Path) -> None:
+    local = backend(model)
+    before = local.prompt_budget(2.0)
+    assert before == speed.prompt_tokens(2.0, Speed())
+    assert local.prompt_budget(0) is None
+    local.generate(Request("system", "hello", max_tokens=8))
+    known = speed.load(str(model))
+    assert (known.prompt_tps, known.gen_tps) == (800, 80)  # as the engine reported them
+    assert known.start_s == Speed().start_s  # the server was already running
+    assert local.prompt_budget(2.0) > before  # ty: ignore[unsupported-operator]
+    # A reply held to a JSON schema (the judge's) is written at another speed: not learned from.
+    local.generate(Request("system", "hello", max_tokens=8, json_schema={"type": "object"}))
+    assert speed.load(str(model)) == known
+
+
+def test_the_budget_allows_for_a_start_when_the_server_is_not_running(model: Path) -> None:
+    local = backend(model)
+    assert local.prompt_budget(60.0) < local.prompt_budget(60.0, cold=False)  # ty: ignore[unsupported-operator]
+    assert local.prompt_budget(60.0) == local.prompt_budget(60.0, cold=True)
 
 
 def test_a_prompt_that_does_not_fit_is_reported_as_such(server: Path, model: Path) -> None:

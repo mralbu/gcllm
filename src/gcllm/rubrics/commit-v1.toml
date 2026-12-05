@@ -1,9 +1,10 @@
-# Rubric for commit messages, in Rewardkit's judge format
+# Rubric for a commit message on its own, in Rewardkit's judge format
 # (https://docs.harborframework.com/rewardkit/judge-criteria).
 #
-# `gcllm judge` reads the criteria and [scoring] to label logged turns. `gcllm export harbor`
-# copies this file into each task, where Rewardkit runs it as the verifier's judge; the [judge]
-# table only matters there.
+# `gcllm evals label` uses it for the messages that were committed, and for proposals whose
+# change was never committed: there is nothing to compare those with. Other messages are graded
+# with candidate-v1.toml. Only the criteria and [scoring] are read; the [judge] table is for
+# Rewardkit.
 
 [judge]
 judge = "openai/judge"

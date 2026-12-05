@@ -20,6 +20,8 @@ class Candidate:
     result: Result
     truncated: bool
     prompt: str  # the user prompt the model saw
+    full_prompt: str | None  # with the whole diff, when a time limit cut the one above
+    prompt_version: str
     seed: int
     max_tokens: int
 
@@ -58,8 +60,11 @@ def generate(
     gen = config.generation
     max_tokens = gen.reasoning_max_tokens if options.reasoning else gen.max_tokens
     n_ctx = config.server.n_ctx
+    # Thinking takes many times longer than reading, so the time limit only applies without it.
+    budget = None if options.reasoning else backend.prompt_budget(gen.max_seconds)
     for attempt in range(MAX_ATTEMPTS):
-        built = prompt.build(change, n_ctx, subjects, options.reasoning)
+        limits = prompt.Limits(n_ctx, budget)
+        built = prompt.build(change, limits, subjects, options.reasoning, gen.prompt)
         request = Request(
             system=built.system,
             user=built.user,
@@ -78,12 +83,15 @@ def generate(
             continue
         reply = prompt.parse(result.text)
         if reply.message:
+            full = prompt.build(change, prompt.Limits(n_ctx), subjects, options.reasoning).user
             return Candidate(
                 message=reply.message,
                 reasoning=reply.reasoning,
                 result=result,
                 truncated=built.truncated,
                 prompt=built.user,
+                full_prompt=None if full == built.user else full,
+                prompt_version=built.version,
                 seed=seed + attempt,
                 max_tokens=max_tokens,
             )
@@ -112,9 +120,10 @@ def _turn(
         outcome="error",
         backend=backend.name,
         model=candidate.result.model,
-        prompt_version=prompt.PROMPT_VERSION,
+        prompt_version=candidate.prompt_version,
         params={
             "n_ctx": config.server.n_ctx,
+            "max_seconds": gen.max_seconds,
             "max_tokens": candidate.max_tokens,
             "temperature": gen.temperature,
             "top_k": gen.top_k,
@@ -125,6 +134,7 @@ def _turn(
         prompt_tokens=candidate.result.prompt_tokens,
         completion_tokens=candidate.result.completion_tokens,
         raw_response=candidate.result.text,
+        full_prompt=candidate.full_prompt,
     )
 
 

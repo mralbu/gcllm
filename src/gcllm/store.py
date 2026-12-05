@@ -51,6 +51,9 @@ class Turn:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     raw_response: str | None = None
+    # The prompt with as much of the diff as the context window holds, when a time limit made
+    # `prompt` show less: what the judge reads, and what evals start from.
+    full_prompt: str | None = None
     schema: int = SCHEMA
 
 

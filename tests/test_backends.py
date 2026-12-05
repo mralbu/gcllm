@@ -7,8 +7,10 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
-from gcllm import config, models
+from gcllm import config, models, prompt
 from gcllm.backends import BackendError, Request, create
 from gcllm.backends.openai import OpenAIBackend
 
@@ -160,6 +162,59 @@ def test_config_overrides_and_errors() -> None:
     for bad in ('[generation]\nmodle = "x"', "[server]\nn_ctx = true", "[nope]\na = 1", "x = ["):
         with pytest.raises(config.ConfigError):
             config.parse(bad)
+
+
+SETTINGS = st.builds(
+    config.Config,
+    generation=st.builds(
+        config.GenerationConfig,
+        model=st.text(min_size=1, max_size=20),
+        temperature=st.floats(0, 2),
+        max_seconds=st.floats(0, 60),
+        style_examples=st.integers(0, 10),
+    ),
+    server=st.builds(config.ServerConfig, n_ctx=st.integers(256, 32768)),
+    log=st.builds(config.LogConfig, enabled=st.booleans()),
+)
+
+
+@given(SETTINGS)
+def test_settings_survive_being_written_and_read(settings: config.Config) -> None:
+    assert config.parse(config.dumps(settings)) == settings
+
+
+def test_set_value_changes_one_setting_and_keeps_the_others() -> None:
+    text = config.set_value("", "generation.model", "qwen3-1.7b")
+    text = config.set_value(text, "generation.max_seconds", "3")
+    text = config.set_value(text, "log.snapshots", "False")
+    text = config.set_value(text, "server.n_ctx", "4096")
+    made = config.parse(text)
+    assert (made.generation.model, made.generation.max_seconds) == ("qwen3-1.7b", 3.0)
+    assert (made.log.snapshots, made.server.n_ctx) == (False, 4096)
+    assert made.judge == config.JudgeConfig()
+    assert "[judge]" not in text  # only what was set is written
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "problem"),
+    [
+        ("generation.modle", "x", "unknown setting 'generation.modle'"),
+        ("model", "x", "unknown setting 'model'"),
+        ("server.n_ctx", "big", "server.n_ctx must be int"),
+        ("log.enabled", "maybe", "log.enabled must be bool"),
+    ],
+)
+def test_set_value_refuses_what_would_not_load(key: str, value: str, problem: str) -> None:
+    with pytest.raises(config.ConfigError, match=problem):
+        config.set_value("", key, value)
+
+
+def test_the_default_prompt_exists() -> None:
+    assert config.GenerationConfig().prompt in prompt.versions()
+
+
+def test_a_remote_backend_has_no_time_budget(api: str) -> None:
+    assert OpenAIBackend("m", api).prompt_budget(2.0) is None
 
 
 def test_config_is_read_from_the_config_file() -> None:

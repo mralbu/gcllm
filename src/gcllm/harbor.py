@@ -2,8 +2,9 @@
 
 A task rebuilds a small repository holding only the files the change touched, with the change
 staged, and asks an agent to commit it. Its verifier checks that exactly the staged change was
-committed, then grades the commit message with Rewardkit: deterministic checks, and the same
-rubric `gcllm judge` uses. See https://docs.harborframework.com/tasks/overview.
+committed, then grades the commit message with Rewardkit: deterministic checks, and the rubric
+`gcllm evals label` uses for candidates, with the message that was really committed as the
+reference. See https://docs.harborframework.com/tasks/overview.
 """
 
 import json
@@ -14,18 +15,17 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-from collections import Counter
-from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import tomli_w
 
-from . import gitops, scrub
+from . import dataset, gitops, scrub
+from .dataset import Item, Labels, Report
 from .judge import Rubric, change_text
-from .logs import committed_message, reference, sessions
+from .logs import committed_message, full_prompt
 from .store import Store, Turn
 
 LINK_MODES = ("120000", "160000")  # symbolic links and submodules cannot be rebuilt from files
@@ -42,29 +42,13 @@ class BuildError(Exception):
 
 
 @dataclass(frozen=True)
-class Options:
+class Options(dataset.Selection):
     org: str = "gcllm"
-    repos: tuple[str, ...] = ()  # only these repositories (by name); empty: all
-    exclude_repos: tuple[str, ...] = ()
-    source: str | None = None
-    min_score: float | None = None  # only changes whose committed message scored at least this
-    allow_secrets: bool = False
     judge: bool = True  # False: tasks are graded by the deterministic checks alone
-
-
-@dataclass
-class Report:
-    exported: list[str] = field(default_factory=list)
-    skipped: Counter[str] = field(default_factory=Counter)
 
 
 def template(name: str) -> str:
     return files("gcllm").joinpath("harbor_task", name).read_text(encoding="utf-8")
-
-
-def latest_scores(labels: Iterable[dict[str, Any]]) -> dict[tuple[str, str], float]:
-    """The most recent judge score of each (turn, target)."""
-    return {(label["turn_id"], label["target"]): label["score"] for label in labels}
 
 
 def task_name(turn: Turn) -> str:
@@ -72,22 +56,7 @@ def task_name(turn: Turn) -> str:
     return f"{slug}-{turn.session_id[:8]}"
 
 
-def _filtered(ref: Turn, options: Options, score: float | None) -> str | None:
-    """Why the options leave this change out, or None."""
-    if options.source and ref.source != options.source:
-        return "other source"
-    if options.repos and ref.repo_name not in options.repos:
-        return "other repository"
-    if ref.repo_name in options.exclude_repos:
-        return "excluded repository"
-    if options.min_score is not None and score is None:
-        return "not judged yet"
-    if options.min_score is not None and score is not None and score < options.min_score:
-        return "score below the minimum"
-    return None
-
-
-def _unsafe(snapshot: dict[str, bytes], session: list[Turn], allow_secrets: bool) -> str | None:
+def _unsafe(snapshot: dict[str, bytes], allow_secrets: bool) -> str | None:
     """Why this snapshot cannot become a task, or None."""
     manifest = json.loads(snapshot["manifest.json"])
     patch = snapshot["staged.patch"].decode("latin-1")
@@ -98,12 +67,10 @@ def _unsafe(snapshot: dict[str, bytes], session: list[Turn], allow_secrets: bool
         path = PurePosixPath(name)
         if path.is_absolute() or ".." in path.parts or ".git" in path.parts:
             return "has an unsafe path"
-    if allow_secrets:
-        return None
-    paths = [item["path"] for item in manifest["files"]]
-    texts = [data.decode("latin-1") for data in snapshot.values()]
-    texts += [text for turn in session for text in (turn.message, turn.final_message) if text]
-    if scrub.sensitive_paths(paths) or any(scrub.find_secrets(text) for text in texts):
+    # The log's own texts were checked when the change was selected: these are the whole files.
+    if not allow_secrets and any(
+        scrub.find_secrets(d.decode("latin-1")) for d in snapshot.values()
+    ):
         return "may hold a secret"
     return None
 
@@ -118,19 +85,23 @@ def setup_script(manifest: dict[str, Any]) -> str:
     return template("setup.sh").replace("@EXECUTABLES@", "\n".join(lines))
 
 
-def _candidates(session: list[Turn], scores: dict[tuple[str, str], float]) -> list[dict[str, Any]]:
+def _score(labels: Labels, turn: Turn, target: str) -> float | None:
+    label = labels.get((turn.turn_id, target))
+    return None if label is None else label["score"]
+
+
+def _candidates(session: list[Turn], labels: Labels) -> list[dict[str, Any]]:
     found = []
     for turn in session:
         entry = {"message": turn.message, "outcome": turn.outcome, "model": turn.model}
-        entry["score"] = scores.get((turn.turn_id, "message"))
+        entry["score"] = _score(labels, turn, "message")
         found.append({key: value for key, value in entry.items() if value is not None})
     return found
 
 
-def task_config(
-    session: list[Turn], ref: Turn, options: Options, scores: dict[tuple[str, str], float]
-) -> dict[str, Any]:
+def task_config(item: Item, options: Options, labels: Labels) -> dict[str, Any]:
     """The contents of task.toml."""
+    session, ref = item.session, item.reference
     target, _ = committed_message(ref)
     metadata: dict[str, Any] = {
         "category": "commit-message",
@@ -144,10 +115,10 @@ def task_config(
         "lines_added": ref.lines_added,
         "lines_removed": ref.lines_removed,
         "diff_truncated": ref.truncated,
-        "reference_score": scores.get((ref.turn_id, target)),
+        "reference_score": _score(labels, ref, target),
     }
     if ref.source == "gcllm" or len(session) > 1:  # not for a lone hand-written message
-        metadata["candidates"] = _candidates(session, scores)
+        metadata["candidates"] = _candidates(session, labels)
     verifier: dict[str, Any] = {"environment_mode": "shared", "timeout_sec": 600.0}
     if options.judge:
         # The judge is reached through LiteLLM's OpenAI client; the defaults point at a local
@@ -174,31 +145,29 @@ def task_config(
 
 
 def task_files(
-    session: list[Turn],
-    ref: Turn,
-    snapshot: dict[str, bytes],
-    rubric: Rubric,
-    options: Options,
-    scores: dict[tuple[str, str], float],
+    item: Item, snapshot: dict[str, bytes], rubric: Rubric, options: Options, labels: Labels
 ) -> dict[str, bytes]:
     """Every file of a task except the expected hashes, by path relative to the task."""
+    ref = item.reference
     manifest = json.loads(snapshot["manifest.json"])
     _, message = committed_message(ref)
     made: dict[str, bytes] = {
-        "task.toml": tomli_w.dumps(task_config(session, ref, options, scores)).encode(),
+        "task.toml": tomli_w.dumps(task_config(item, options, labels)).encode(),
         "instruction.md": template("instruction.md").encode(),
         "environment/Dockerfile": template("Dockerfile").encode(),
         "environment/fixture/setup.sh": setup_script(manifest).encode(),
         "environment/fixture/staged.patch": snapshot["staged.patch"],
         "tests/test.sh": template("test.sh").encode(),
         "tests/checks.py": template("checks.py").encode(),
-        "tests/change.diff": (change_text(ref.prompt) + "\n").encode(),
+        "tests/change.diff": (change_text(full_prompt(ref)) + "\n").encode(),
         "solution/solve.sh": template("solve.sh").encode(),
         "solution/message.txt": (message.strip() + "\n").encode(),
     }
     if options.judge:
         made["tests/judge.toml"] = rubric.text.encode()
         made["tests/reward.toml"] = template("reward.toml").encode()
+        if rubric.reference:  # where the built-in candidate rubric tells Rewardkit to look
+            made["tests/reference.txt"] = (message.strip() + "\n").encode()
     for name, data in snapshot.items():
         if name.startswith("pre/"):
             made[f"environment/fixture/{name}"] = data
@@ -257,39 +226,30 @@ def _load(store: Store, ref: Turn) -> dict[str, bytes] | None:
         return None
 
 
-def _export_session(
-    store: Store,
-    out: Path,
-    rubric: Rubric,
-    options: Options,
-    scores: dict[tuple[str, str], float],
-    session: list[Turn],
+def _export_item(
+    store: Store, out: Path, rubric: Rubric, options: Options, labels: Labels, item: Item
 ) -> tuple[str | None, str | None]:
     """Export one change: the task's name, or the reason the change was left out."""
-    ref = reference(session)
-    if ref is None:
-        return None, "not committed"
-    reason = _filtered(ref, options, scores.get((ref.turn_id, committed_message(ref)[0])))
-    if reason:
-        return None, reason
-    snapshot = _load(store, ref)
+    snapshot = _load(store, item.reference)
     if snapshot is None:
         return None, "no snapshot"
-    reason = _unsafe(snapshot, session, options.allow_secrets)
+    reason = _unsafe(snapshot, options.allow_secrets)
     if reason:
         return None, reason
-    task = task_files(session, ref, snapshot, rubric, options, scores)
-    if not _export_one(out / task_name(ref), task):
+    task = task_files(item, snapshot, rubric, options, labels)
+    name = task_name(item.reference)
+    if not _export_one(out / name, task):
         return None, "could not be rebuilt"
-    return task_name(ref), None
+    return name, None
 
 
 def export(store: Store, out: Path, rubric: Rubric, options: Options) -> Report:
     """Write one task directory per committed change under `out` (an implicit dataset)."""
-    report = Report()
-    scores = latest_scores(store.labels())
-    for session in sessions(store.turns()):
-        name, reason = _export_session(store, out, rubric, options, scores, session)
+    labels = dataset.latest_labels(store.labels())
+    chosen, skipped = dataset.select(store.turns(), labels, options)
+    report = Report(skipped=skipped)
+    for item in chosen:
+        name, reason = _export_item(store, out, rubric, options, labels, item)
         if name:
             report.exported.append(name)
         if reason:

@@ -62,6 +62,7 @@ class LlamaEngine:
     def __init__(self, options: ServeOptions) -> None:
         # Imported by name: the binding is an optional extra, absent from most environments.
         llama_cpp: Any = importlib.import_module("llama_cpp")
+        self.binding = llama_cpp
         self.n_ctx = options.n_ctx
         self.llm = llama_cpp.Llama(
             model_path=str(options.model_path),
@@ -70,6 +71,14 @@ class LlamaEngine:
             n_threads=options.n_threads or default_threads(),
             verbose=False,
         )
+
+    def _counters(self) -> tuple[int, float, int, float] | None:
+        """llama.cpp's running totals: prompt tokens read and generated tokens, with their times."""
+        try:
+            perf = self.binding.llama_perf_context(self.llm.ctx)
+            return (perf.n_p_eval, perf.t_p_eval_ms, perf.n_eval, perf.t_eval_ms)
+        except (AttributeError, TypeError, ValueError):
+            return None  # a binding without these counters: the split is just not reported
 
     def complete(self, request: dict[str, Any]) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
@@ -83,17 +92,24 @@ class LlamaEngine:
             kwargs["seed"] = request["seed"]
         if request.get("json_schema") is not None:
             kwargs["response_format"] = {"type": "json_object", "schema": request["json_schema"]}
+        before = self._counters()
         try:
             reply = self.llm.create_chat_completion(**kwargs)
         except ValueError as err:  # llama-cpp-python raises this when the prompt does not fit
             return {"ok": False, "code": "context", "error": str(err)}
+        after = self._counters()
         usage = reply.get("usage") or {}
-        return {
+        answer = {
             "ok": True,
             "text": reply["choices"][0]["message"]["content"] or "",
             "prompt_tokens": usage.get("prompt_tokens", 0),
             "completion_tokens": usage.get("completion_tokens", 0),
         }
+        if before and after:
+            answer["prompt_evaluated"] = after[0] - before[0]
+            answer["prompt_ms"] = int(after[1] - before[1])
+            answer["completion_ms"] = int(after[3] - before[3])
+        return answer
 
 
 def read_line(conn: socket.socket) -> bytes:

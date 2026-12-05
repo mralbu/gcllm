@@ -71,8 +71,12 @@ def invoke(*args: str) -> str:
 
 
 def test_import_and_logs_commands(history: Path) -> None:
-    assert invoke("import", str(history)).startswith("imported 3,")  # Ada is the configured user
-    assert invoke("import", str(history), "--all-authors").startswith("imported 1, already known 3")
+    assert invoke("evals", "import", str(history)).startswith(
+        "imported 3,"
+    )  # Ada is the configured user
+    assert invoke("evals", "import", str(history), "--all-authors").startswith(
+        "imported 1, already known 3"
+    )
     listing = invoke("logs", "list", "-n", "2").splitlines()
     assert len(listing) == 2
     assert all("  human  " in row for row in listing)
@@ -86,7 +90,7 @@ def test_import_and_logs_commands(history: Path) -> None:
 
 
 def test_logs_show_with_an_unknown_or_ambiguous_id(history: Path) -> None:
-    invoke("import", str(history))
+    invoke("evals", "import", str(history))
     runner = CliRunner()
     assert "no turn" in runner.invoke(cli, ["logs", "show", "zzzz"]).stderr
     assert "turns have an id" in runner.invoke(cli, ["logs", "show", ""]).stderr

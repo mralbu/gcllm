@@ -38,6 +38,7 @@ def label(turn_id: str, score: float, target: str = "message", **criteria: float
         "target": target,
         "score": score,
         "judge_model": "judge",
+        "rubric": "commit-v1",
         "criteria": {name: {"score": value} for name, value in criteria.items()},
     }
 
@@ -48,7 +49,14 @@ TURNS = [
     turn("c", "edited", final_message="Return two"),
     turn("d", "regenerated"),
     turn("e", "human"),
-    turn("f", "eval", source="eval", model="big.gguf"),
+    turn(
+        "f",
+        "eval",
+        source="eval",
+        model="big.gguf",
+        prompt_version="commit-v2",
+        params={"max_seconds": 2.0},
+    ),
     turn("g", "declined"),  # never judged
 ]
 LABELS = [
@@ -59,7 +67,7 @@ LABELS = [
     label("d", 0.25, accurate=0.0, specific=1.0),
     label("d", 0.5, accurate=1.0, specific=0.0),  # judged again: this one counts
     label("e", 1.0, accurate=1.0, specific=1.0),
-    label("f", 0.75, accurate=1.0, specific=0.0),
+    {**label("f", 0.75, accurate=1.0, same_change=1.0), "rubric": "candidate-v1"},
     label("gone", 1.0),  # its turn is not in the log
 ]
 
@@ -67,31 +75,41 @@ LABELS = [
 def test_one_row_per_judged_message() -> None:
     judged = report.frame(TURNS, LABELS)
     assert judged.height == 7
-    assert report.criteria(judged) == ["accurate", "specific"]
+    assert report.criteria(judged) == ["accurate", "specific", "same_change"]
     rows = {(r["turn_id"], r["target"]): r for r in judged.iter_rows(named=True)}
     assert rows[("c", "message")]["kind"] == "edited (model's draft)"
     assert rows[("c", "final_message")]["kind"] == "edited (your version)"
     assert rows[("d", "message")]["score"] == 0.5
     assert rows[("e", "message")]["kind"] == "written by hand"
-    assert rows[("f", "message")]["model"] == "big.gguf"
+    made = rows[("f", "message")]
+    assert (made["model"], made["prompt"], made["max_s"]) == ("big.gguf", "commit-v2", 2.0)
+    assert (made["rubric"], made["same_change"], made["specific"]) == ("candidate-v1", 1.0, None)
 
 
-def test_summary_groups_by_kind_and_model() -> None:
+def test_summary_groups_by_what_made_and_what_graded_the_messages() -> None:
     table = report.summary(report.frame(TURNS, LABELS))
     rows = {(r["kind"], r["model"]): r for r in table.iter_rows(named=True)}
     assert rows[("accepted", "small.gguf")] == {
         "kind": "accepted",
         "model": "small.gguf",
+        "prompt": "",
+        "max_s": None,
+        "rubric": "commit-v1",
         "messages": 2,
         "score": 0.75,
         "accurate": 1.0,
         "specific": 0.5,
+        "same_change": None,
         "seconds": 0.5,
     }
-    assert rows[("eval candidate", "big.gguf")]["score"] == 0.75
+    made = rows[("eval candidate", "big.gguf")]
+    assert (made["score"], made["prompt"], made["max_s"]) == (0.75, "commit-v2", 2.0)
     assert rows[("written by hand", "")]["messages"] == 1
     assert rows[("written by hand", "")]["seconds"] is None
-    assert table["score"].to_list() == sorted(table["score"].to_list(), reverse=True)
+    # Rubrics are kept apart, the best group of each first.
+    assert table["rubric"].to_list() == sorted(table["rubric"].to_list())
+    plain = table.filter(rubric="commit-v1")["score"].to_list()
+    assert plain == sorted(plain, reverse=True)
     assert "edited (your version)" in report.render(table)
 
 
@@ -106,16 +124,16 @@ def test_summary_counts_every_judged_message_once(scores: list[tuple[str, float]
 
 def test_cli_report(tmp_path: Path) -> None:
     runner = CliRunner()
-    result = runner.invoke(cli, ["report"], prog_name=APP_NAME)
+    result = runner.invoke(cli, ["evals", "report"], prog_name=APP_NAME)
     assert result.exit_code == 1
-    assert "run `gcllm judge` first" in result.stderr
+    assert "run `gcllm evals label` first" in result.stderr
     store = Store()
     for item in TURNS:
         store.append_turn(item)
     for item in LABELS:
         store.append_label(item)
     csv = tmp_path / "judged.csv"
-    result = runner.invoke(cli, ["report", "--csv", str(csv)], prog_name=APP_NAME)
+    result = runner.invoke(cli, ["evals", "report", "--csv", str(csv)], prog_name=APP_NAME)
     assert result.exit_code == 0
     assert "written by hand" in result.stdout
     assert csv.read_text().splitlines()[0].startswith("turn_id,target,kind,model")

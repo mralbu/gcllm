@@ -49,9 +49,13 @@ class FakeBackend:
     name = "fake"
     model = "fake-model"
 
-    def __init__(self, *replies: str | Exception) -> None:
+    def __init__(self, *replies: str | Exception, budget: int | None = None) -> None:
         self.replies = list(replies)
         self.requests: list[Request] = []
+        self.budget = budget
+
+    def prompt_budget(self, max_seconds: float, cold: bool | None = None) -> int | None:
+        return self.budget if max_seconds > 0 else None
 
     def generate(self, request: Request) -> Result:
         self.requests.append(request)

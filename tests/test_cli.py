@@ -6,8 +6,8 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from gcllm import cli as cli_module
-from gcllm import gitops
+from gcllm import cli_support, gitops, models, paths
+from gcllm import config as config_module
 from gcllm.cli import APP_NAME, SHELLS, cli, skill_text
 from gcllm.store import Store
 
@@ -29,8 +29,17 @@ def test_version() -> None:
 
 
 @pytest.mark.parametrize("shell", SHELLS)
-def test_completion(shell: str) -> None:
-    assert APP_NAME in invoke("completion", shell)
+def test_completions(shell: str) -> None:
+    assert APP_NAME in invoke("completions", shell)
+
+
+def test_commands_are_grouped() -> None:
+    top = invoke("--help")
+    for name in ("config", "models", "evals", "logs", "stop", "completions", "skill"):
+        assert f"\n  {name} " in top
+    assert "\n  serve " not in top  # gcllm starts its server itself
+    for name in ("import", "run", "label", "report", "export"):
+        assert f"\n  {name} " in invoke("evals", "--help")
 
 
 def test_skill_prints_skill_md() -> None:
@@ -54,9 +63,9 @@ def staged(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (repo / "app.py").write_text("def main():\n    return 2\n")
     run_git(repo, "add", "--all")
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(cli_module, "ensure_model", lambda model: Path(model))
+    monkeypatch.setattr(cli_support, "ensure_model", lambda model: Path(model))
     backend = FakeBackend("Update app", "Return two")
-    monkeypatch.setattr(cli_module, "generation_backend", lambda config: backend)
+    monkeypatch.setattr(cli_support, "generation_backend", lambda config: backend)
     return repo
 
 
@@ -70,6 +79,7 @@ def test_yes_commits_the_first_message(staged: Path) -> None:
     assert (code, out) == (0, "Update app\n")
     assert gitops.recent_subjects(staged, 1) == ["Update app"]
     assert "Staged: 1 file(s), +1 -1" in err
+    assert "Response (0.0 s):" in err
     assert f"[{(gitops.head(staged) or '')[:7]}] Update app" in err
     assert next(iter(Store().turns())).outcome == "accepted"
 
@@ -107,11 +117,17 @@ def test_dry_run_prints_without_committing(staged: Path) -> None:
 
 
 def test_logging_can_be_turned_off(staged: Path) -> None:
-    path = cli_module.paths.config_file()
-    path.parent.mkdir(parents=True)
-    path.write_text("[log]\nenabled = false\n")
+    assert run("config", "set", "log.enabled", "false")[0] == 0
     assert run("--yes")[0] == 0
     assert list(Store().turns()) == []
+
+
+def test_options_apply_to_one_commit(staged: Path) -> None:
+    code, _, err = run("--prompt", "nope")
+    assert (code, err.splitlines()[-1][:29]) == (1, "Error: unknown prompt 'nope':")
+    assert run("--yes", "--prompt", "commit-v2", "--max-seconds", "0")[0] == 0
+    (turn,) = Store().turns()
+    assert (turn.prompt_version, turn.params["max_seconds"]) == ("commit-v2", 0.0)
 
 
 def test_errors_are_reported_without_a_traceback(
@@ -124,21 +140,64 @@ def test_errors_are_reported_without_a_traceback(
     assert "not inside a git repository" in run()[2]
 
 
-def test_info_and_stop_without_a_model() -> None:
-    assert "not downloaded" in invoke("info")
+def test_config_show_and_stop_without_a_model() -> None:
+    shown = invoke("config", "show")
+    assert "not created: these are the defaults" in shown
+    assert "not downloaded: `gcllm models pull qwen3-0.6b`" in shown
+    assert "# budget:  2 s allows a prompt of " in shown
+    assert config_module.parse(shown) == config_module.Config()  # the output is a valid file
     assert invoke("stop") == "The server was not running.\n"
 
 
-def test_info_for_a_remote_backend() -> None:
-    path = cli_module.paths.config_file()
-    path.parent.mkdir(parents=True)
-    path.write_text('[generation]\nbackend = "openai"\nmodel = "qwen3:4b"\n')
-    assert "qwen3:4b at http://127.0.0.1:11434/v1" in invoke("info")
+def test_config_set_writes_the_file_and_show_reflects_it() -> None:
+    assert invoke("config", "path").strip() == str(paths.config_file())
+    invoke("config", "set", "generation.backend", "openai")
+    invoke("config", "set", "generation.model", "qwen3:4b")
+    assert paths.config_file().read_text() == (
+        '[generation]\nbackend = "openai"\nmodel = "qwen3:4b"\n'
+    )
+    shown = invoke("config", "show")
+    assert "# model:   qwen3:4b at http://127.0.0.1:11434/v1" in shown
+    assert "not created" not in shown
+    assert config_module.parse(shown).generation.model == "qwen3:4b"
+    code, _, err = run("config", "set", "generation.modle", "x")
+    assert (code, err) == (
+        1,
+        "Error: unknown setting 'generation.modle': see `gcllm config show`\n",
+    )
 
 
-ALL_YES = json.dumps(
-    {name: {"reason": "r", "answer": "yes"} for name in ("accurate", "main_change", "specific")}
-)
+def test_config_edit_creates_the_file_and_checks_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    edits = iter(["[server]\nn_ctx = 4096\n", "[server]\nn_ctx = 'big'\n"])
+
+    def editor(filename: str) -> None:
+        assert Path(filename).read_text().startswith("#")  # a new file explains itself
+        Path(filename).write_text("# mine\n" + next(edits))
+
+    monkeypatch.setattr(click, "edit", editor)
+    assert run("config", "edit")[0] == 0
+    assert config_module.load().server.n_ctx == 4096
+    code, _, err = run("config", "edit")
+    assert (code, err) == (1, "Error: [server] n_ctx must be int\n")
+
+
+def test_models_list_and_pull(monkeypatch: pytest.MonkeyPatch) -> None:
+    listed = invoke("models", "list").splitlines()
+    assert [line.split()[0] for line in listed] == list(models.CATALOG)
+    assert listed[0].split()[1:] == ["639", "MB", "not", "downloaded", "generation"]
+    assert listed[-1].endswith("judge")
+    asked: list[str] = []
+    monkeypatch.setattr(cli_support, "ensure_model", lambda m: asked.append(m) or Path(m))
+    assert invoke("models", "pull") == "qwen3-0.6b\n"
+    assert invoke("models", "pull", "qwen3-4b") == "qwen3-4b\n"
+    assert asked == ["qwen3-0.6b", "qwen3-4b"]
+    monkeypatch.undo()
+    code, _, err = run("models", "pull", "nope")
+    assert (code, "unknown model 'nope'" in err) == (1, True)
+
+
+CRITERIA = ("accurate", "main_change", "same_change", "specific")  # of both built-in rubrics
+ALL_YES = json.dumps({name: {"reason": "r", "answer": "yes"} for name in CRITERIA})
 
 
 @pytest.fixture
@@ -146,42 +205,50 @@ def judged(staged: Path, monkeypatch: pytest.MonkeyPatch) -> FakeBackend:
     """Two logged turns (one regenerated, one accepted) and a scripted judge."""
     run(keys="r\ny\n")
     backend = FakeBackend(ALL_YES)
-    monkeypatch.setattr(cli_module, "judge_backend", lambda config: backend)
+    monkeypatch.setattr(cli_support, "judge_backend", lambda config: backend)
     return backend
 
 
-def test_judge_labels_each_turn_once(judged: FakeBackend) -> None:
-    code, out, err = run("judge")
+def test_label_grades_each_message_once(judged: FakeBackend) -> None:
+    code, out, err = run("evals", "label")
     assert (code, out) == (0, "labelled 2, failed 0, already labelled 0\n")
     assert "1.00  Update app" in err
     assert "1.00  Return two" in err
     labels = list(Store().labels())
     assert [label["score"] for label in labels] == [1.0, 1.0]
+    # The proposal that was passed over is compared with the message that was committed.
+    assert [label["rubric"] for label in labels] == ["candidate-v1", "commit-v1"]
+    assert "committed: use it to tell what" in judged.requests[0].user
+    assert "\nReturn two\n\nCommit message to grade:\nUpdate app" in judged.requests[0].user
     assert {label["turn_id"] for label in labels} == {t.turn_id for t in Store().turns()}
-    assert run("judge")[1] == "labelled 0, failed 0, already labelled 2\n"
+    assert run("evals", "label")[1] == "labelled 0, failed 0, already labelled 2\n"
     assert len(judged.requests) == 2
     shown = json.loads(run("logs", "show", labels[0]["turn_id"][:8])[1])
     assert shown["message"] == "Update app"
     assert shown["labels"][0]["criteria"]["accurate"]["reasons"] == ["r"]
 
 
-def test_judge_limit_and_source(judged: FakeBackend) -> None:
-    assert run("judge", "--source", "history")[1] == "labelled 0, failed 0, already labelled 0\n"
-    assert run("judge", "-n", "1")[1] == "labelled 1, failed 0, already labelled 0\n"
-    assert run("judge")[1] == "labelled 1, failed 0, already labelled 1\n"
+def test_label_limit_and_source(judged: FakeBackend) -> None:
+    none = "labelled 0, failed 0, already labelled 0\n"
+    assert run("evals", "label", "--source", "history")[1] == none
+    assert run("evals", "label", "-n", "1")[1] == "labelled 1, failed 0, already labelled 0\n"
+    assert run("evals", "label")[1] == "labelled 1, failed 0, already labelled 1\n"
 
 
-def test_judge_reports_failures_and_can_be_rerun(judged: FakeBackend) -> None:
+def test_label_reports_failures_and_can_be_rerun(judged: FakeBackend) -> None:
     judged.replies = ["no json", ALL_YES]
-    code, out, err = run("judge")
+    code, out, err = run("evals", "label")
     assert (code, out) == (0, "labelled 1, failed 1, already labelled 0\n")
     assert "failed: the judge gave no valid answer" in err
-    assert run("judge")[1] == "labelled 1, failed 0, already labelled 1\n"
+    assert run("evals", "label")[1] == "labelled 1, failed 0, already labelled 1\n"
 
 
-def test_judge_with_a_broken_rubric_fails_cleanly(judged: FakeBackend, tmp_path: Path) -> None:
-    rubric = tmp_path / "empty.toml"
+def test_label_with_a_rubric_of_your_own(judged: FakeBackend, tmp_path: Path) -> None:
+    rubric = tmp_path / "short.toml"
+    rubric.write_text('[[criterion]]\nname = "specific"\ndescription = "Is it specific?"\n')
+    assert run("evals", "label", "--rubric", str(rubric))[1].startswith("labelled 2, failed 0")
+    assert {label["rubric"] for label in Store().labels()} == {"short"}
     rubric.write_text("[judge]\n")
-    code, _, err = run("judge", "--rubric", str(rubric))
+    code, _, err = run("evals", "label", "--rubric", str(rubric))
     assert code == 1
     assert "no [[criterion]]" in err

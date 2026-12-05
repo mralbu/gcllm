@@ -1,32 +1,40 @@
-"""LLM-as-a-judge labels for logged turns, from a Rewardkit-format rubric.
+"""LLM-as-a-judge labels for logged turns, from Rewardkit-format rubrics.
 
-The rubric is the same file that exported Harbor tasks use as their verifier, so a label and a
-task reward measure the same thing. Scores are normalized as Rewardkit does: binary answers to
-0 or 1, Likert answers to `(raw - 1) / (points - 1)`; several samples are reduced to their
-median.
+A message that was committed is graded on its own. Every other message of a committed change
+(a rejected proposal, a draft that was edited, an eval candidate) is graded against the
+committed one, with a rubric that names a reference. The rubrics are the files exported Harbor
+tasks use as their verifier, so a label and a task reward measure the same thing. Scores are
+normalized as Rewardkit does: binary answers to 0 or 1, Likert answers to
+`(raw - 1) / (points - 1)`; several samples are reduced to their median.
 """
 
 import hashlib
 import json
 import tomllib
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 from statistics import median
 from typing import Any
 
 from .backends import Backend, BackendError, Request
+from .logs import committed_message, full_prompt, reference, sessions
+from .prompt import REQUEST
 from .store import Turn, new_id, now
 
-DEFAULT_RUBRIC = "commit-v1"
+DEFAULT_RUBRIC = "commit-v1"  # for a message with nothing to compare it with
+CANDIDATE_RUBRIC = "candidate-v1"  # for a message compared with the one that was committed
 SYSTEM = (
     "You grade git commit messages. You are given the changes of one commit and a commit "
     "message written for it. Judge only whether the message fits these changes. Be strict: "
     "a message that describes other changes, or that is too generic to tell what changed, "
     "does not pass. Give a one-sentence reason first, then the answer."
 )
-PROMPT_END = "\n\nWrite the commit message for this change."
+REFERENCE_NOTE = (
+    "Reference message (what the author of the change committed: use it to tell what the "
+    "change was for, not as the only acceptable wording):"
+)
 TYPES = ("binary", "likert")
 SHORTEN_ATTEMPTS = 3  # tries per message, halving the diff when it does not fit the judge
 
@@ -54,6 +62,7 @@ class Rubric:
     individual: bool  # one judge call per criterion instead of one for all
     samples: int
     aggregation: str
+    reference: bool = False  # the criteria compare the message with the committed one
 
 
 def _criterion(raw: dict[str, Any], position: int) -> Criterion:
@@ -94,20 +103,37 @@ def parse_rubric(text: str, name: str) -> Rubric:
         individual=judge.get("mode", "batched") == "individual",
         samples=int(judge.get("samples", 1)),
         aggregation=aggregation,
+        reference=bool(judge.get("reference")),
     )
 
 
-def load_rubric(path: Path | None = None) -> Rubric:
-    """The rubric at `path`, or the one shipped with gcllm."""
+def load_rubric(path: Path | None = None, name: str = DEFAULT_RUBRIC) -> Rubric:
+    """The rubric at `path`, or the one called `name` that is shipped with gcllm."""
     if path is None:
-        source = files("gcllm").joinpath("rubrics", f"{DEFAULT_RUBRIC}.toml")
-        return parse_rubric(source.read_text(encoding="utf-8"), DEFAULT_RUBRIC)
+        source = files("gcllm").joinpath("rubrics", f"{name}.toml")
+        return parse_rubric(source.read_text(encoding="utf-8"), name)
     return parse_rubric(path.read_text(encoding="utf-8"), path.stem)
+
+
+@dataclass(frozen=True)
+class Rubrics:
+    """Which rubric grades which message."""
+
+    plain: Rubric | None  # a message with no reference; None: such messages are not graded
+    candidate: Rubric  # a message whose change was committed with another message
+
+
+def load_rubrics(path: Path | None = None) -> Rubrics:
+    """The built-in pair, or the rubric at `path` for every message it can grade."""
+    if path is None:
+        return Rubrics(load_rubric(), load_rubric(name=CANDIDATE_RUBRIC))
+    given = load_rubric(path)
+    return Rubrics(None if given.reference else given, given)
 
 
 def change_text(user_prompt: str) -> str:
     """The description of the change (file list and diff) from a logged generation prompt."""
-    text = user_prompt.removesuffix(" /no_think").removesuffix(PROMPT_END)
+    text = user_prompt.removesuffix(" /no_think").removesuffix(REQUEST)
     start = text.find("Files changed:\n")
     return text[start:] if start >= 0 else text
 
@@ -134,14 +160,19 @@ def schema(criteria: Iterable[Criterion]) -> dict[str, Any]:
     }
 
 
-def build_prompt(change: str, message: str, criteria: Iterable[Criterion]) -> str:
+def build_prompt(
+    change: str, message: str, criteria: Iterable[Criterion], reference: str | None = None
+) -> str:
     lines = []
     for item in criteria:
         scale = "yes or no" if item.type == "binary" else f"1 (worst) to {item.points} (best)"
         lines.append(f"- {item.name} (answer {scale}): {item.description}")
     listed = "\n".join(lines)
+    # The change comes first and alone: every message of a change then shares that long
+    # prefix, which a local judge reads once and keeps.
+    given = f"{REFERENCE_NOTE}\n{reference}\n\n" if reference else ""
     return (
-        f"{change}\n\nCommit message to grade:\n{message}\n\nCriteria:\n{listed}\n\n"
+        f"{change}\n\n{given}Commit message to grade:\n{message}\n\nCriteria:\n{listed}\n\n"
         "Grade the commit message against each criterion. /no_think"
     )
 
@@ -175,13 +206,25 @@ class Options:
     max_tokens: int = 512
 
 
+@dataclass(frozen=True)
+class Job:
+    """One message to grade."""
+
+    turn: Turn
+    target: str  # "message" or "final_message"
+    message: str
+    change: str  # the file list and diff the message is for
+    rubric: Rubric
+    reference: str | None = None  # the committed message, when the rubric compares with it
+
+
 def _ask(
-    backend: Backend, text: str, criteria: tuple[Criterion, ...], max_tokens: int, sample: int
+    backend: Backend, job: Job, criteria: tuple[Criterion, ...], max_tokens: int, sample: int
 ) -> dict[str, tuple[float | None, str]]:
     """One judge call: a score (None where the reply was unusable) and a reason per criterion."""
     request = Request(
         system=SYSTEM,
-        user=text,
+        user=build_prompt(job.change, job.message, criteria, job.reference),
         max_tokens=max_tokens,
         temperature=0.0 if sample == 0 else 0.7,  # the first sample is deterministic
         seed=sample,
@@ -199,17 +242,15 @@ def _ask(
     return answers
 
 
-def judge_message(
-    backend: Backend, rubric: Rubric, change: str, message: str, options: Options
-) -> dict[str, Any]:
+def judge_message(backend: Backend, job: Job, options: Options) -> dict[str, Any]:
     """Grade one message: per-criterion scores, reasons and agreement, and a total."""
+    rubric = job.rubric
     groups = [(c,) for c in rubric.criteria] if rubric.individual else [rubric.criteria]
     answers: dict[str, list[tuple[float, str]]] = {c.name: [] for c in rubric.criteria}
     for sample in range(options.samples):
         for group in groups:
-            text = build_prompt(change, message, group)
             for name, (score, reason) in _ask(
-                backend, text, group, options.max_tokens, sample
+                backend, job, group, options.max_tokens, sample
             ).items():
                 if score is not None:
                     answers[name].append((score, reason))
@@ -238,31 +279,54 @@ def targets(turn: Turn) -> list[tuple[str, str]]:
     return found
 
 
+def _session_jobs(session: list[Turn], rubrics: Rubrics) -> Iterator[Job]:
+    ref = reference(session)
+    committed = (ref.turn_id, *committed_message(ref)) if ref else None
+    # The committed turn describes the change most fully: an eval candidate may have been
+    # shown less of it, and the judge should not be.
+    change = change_text(full_prompt(ref)) if ref else None
+    for turn in session:
+        for target, message in targets(turn):
+            compared = committed is not None and (turn.turn_id, target) != committed[:2]
+            rubric = rubrics.candidate if compared else rubrics.plain
+            if rubric is None or (rubric.reference and not compared):
+                continue
+            against = committed[2] if committed and compared and rubric.reference else None
+            shown = change or change_text(full_prompt(turn))
+            yield Job(turn, target, message, shown, rubric, against)
+
+
+def jobs(turns: Iterable[Turn], rubrics: Rubrics) -> list[Job]:
+    """Every message worth grading, each with the rubric that fits it.
+
+    Changes are in the order they were made, and the messages of one change stay together.
+    """
+    groups = sorted(sessions(turns), key=lambda session: session[0].timestamp)
+    return [job for session in groups for job in _session_jobs(session, rubrics)]
+
+
 def label_key(label: dict[str, Any]) -> tuple[str, str, str, str]:
     return (label["turn_id"], label["target"], label["rubric_sha"], label["judge_model"])
 
 
-def label_turn(
-    backend: Backend, rubric: Rubric, turn: Turn, target: str, options: Options
-) -> dict[str, Any]:
-    """The label record for one message (`target`) of one turn."""
-    message = dict(targets(turn))[target]
-    change = change_text(turn.prompt)
+def label(backend: Backend, job: Job, options: Options) -> dict[str, Any]:
+    """The label record for one job."""
     for attempt in range(SHORTEN_ATTEMPTS):
         try:
-            graded = judge_message(backend, rubric, change, message, options)
+            graded = judge_message(backend, job, options)
             break
         except BackendError as err:
             if err.code != "context" or attempt == SHORTEN_ATTEMPTS - 1:
                 raise
-            change = change[: len(change) // 2] + "\n[... the rest of the diff is not shown]"
+            cut = job.change[: len(job.change) // 2] + "\n[... the rest of the diff is not shown]"
+            job = replace(job, change=cut)
     return {
         "label_id": new_id(),
-        "turn_id": turn.turn_id,
-        "target": target,
+        "turn_id": job.turn.turn_id,
+        "target": job.target,
         "timestamp": now(),
-        "rubric": rubric.name,
-        "rubric_sha": rubric.sha,
+        "rubric": job.rubric.name,
+        "rubric_sha": job.rubric.sha,
         "judge_backend": backend.name,
         "judge_model": backend.model,
         "samples": options.samples,
@@ -270,36 +334,24 @@ def label_turn(
     }
 
 
-def pending(
-    turns: Iterable[Turn], labels: Iterable[dict[str, Any]], rubric: Rubric, model: str
-) -> tuple[list[tuple[Turn, str]], int]:
-    """The (turn, target) pairs this rubric and judge have not labelled, and how many they have."""
+def pending(todo: list[Job], labels: Iterable[dict[str, Any]], model: str) -> tuple[list[Job], int]:
+    """The jobs this judge has not done with their rubric, and how many it has."""
     done = {label_key(label) for label in labels}
-    todo = []
-    skipped = 0
-    for turn in turns:
-        for target, _message in targets(turn):
-            if (turn.turn_id, target, rubric.sha, model) in done:
-                skipped += 1
-            else:
-                todo.append((turn, target))
-    return todo, skipped
+    left = [j for j in todo if (j.turn.turn_id, j.target, j.rubric.sha, model) not in done]
+    return left, len(todo) - len(left)
 
 
 @dataclass(frozen=True)
 class Graded:
-    turn: Turn
-    target: str
+    job: Job
     label: dict[str, Any] | None  # None when the judge failed
     error: str | None = None
 
 
-def run(
-    backend: Backend, rubric: Rubric, todo: Iterable[tuple[Turn, str]], options: Options
-) -> Iterator[Graded]:
-    """Label each (turn, target) pair, yielding results as they are ready."""
-    for turn, target in todo:
+def run(backend: Backend, todo: Iterable[Job], options: Options) -> Iterator[Graded]:
+    """Label each job, yielding results as they are ready."""
+    for job in todo:
         try:
-            yield Graded(turn, target, label_turn(backend, rubric, turn, target, options))
+            yield Graded(job, label(backend, job, options))
         except BackendError as err:
-            yield Graded(turn, target, None, str(err))
+            yield Graded(job, None, str(err))

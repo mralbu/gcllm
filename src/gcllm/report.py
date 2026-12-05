@@ -1,4 +1,8 @@
-"""Judge scores by kind of message: what you accepted, edited, rejected, wrote yourself."""
+"""Judge scores by kind of message: what you accepted, edited, rejected, wrote yourself.
+
+Messages are grouped by what produced them (model, prompt, time limit) and by the rubric that
+graded them: scores from different rubrics are not comparable, their shared criteria are.
+"""
 
 from collections.abc import Iterable
 from typing import Any
@@ -7,7 +11,7 @@ import polars as pl
 
 from .store import Turn
 
-KEYS = ["kind", "model"]
+KEYS = ["kind", "model", "prompt", "max_s", "rubric"]
 
 
 def kind(turn: Turn, target: str) -> str:
@@ -20,9 +24,11 @@ def kind(turn: Turn, target: str) -> str:
 def frame(turns: Iterable[Turn], labels: Iterable[dict[str, Any]]) -> pl.DataFrame:
     """One row per judged message, with its latest score and one column per criterion."""
     by_id = {turn.turn_id: turn for turn in turns}
-    latest = {(label["turn_id"], label["target"]): label for label in labels}
+    latest = {
+        (label["turn_id"], label["target"], label.get("rubric", "")): label for label in labels
+    }
     rows = []
-    for (turn_id, target), label in latest.items():
+    for (turn_id, target, rubric), label in latest.items():
         turn = by_id.get(turn_id)
         if turn is None:
             continue
@@ -33,6 +39,9 @@ def frame(turns: Iterable[Turn], labels: Iterable[dict[str, Any]]) -> pl.DataFra
                 "target": target,
                 "kind": kind(turn, target),
                 "model": turn.model or "",
+                "prompt": (turn.prompt_version or "") if turn.model else "",
+                "max_s": turn.params.get("max_seconds") or None,
+                "rubric": rubric,
                 "source": turn.source,
                 "repo": turn.repo_name,
                 "timestamp": turn.timestamp,
@@ -52,16 +61,15 @@ def criteria(judged: pl.DataFrame) -> list[str]:
 
 
 def summary(judged: pl.DataFrame) -> pl.DataFrame:
-    """Mean score, per-criterion means and median generation time, by kind and model."""
+    """Mean score, per-criterion means and median generation time for each group of messages."""
     if judged.is_empty():
-        schema = {"kind": pl.String, "model": pl.String, "messages": pl.UInt32, "score": pl.Float64}
-        schema["seconds"] = pl.Float64
-        return pl.DataFrame(schema=schema)
+        schema = dict.fromkeys(KEYS, pl.String) | {"max_s": pl.Float64, "messages": pl.UInt32}
+        return pl.DataFrame(schema=schema | {"score": pl.Float64, "seconds": pl.Float64})
     means = [pl.col(name).mean() for name in ["score", *criteria(judged)]]
     return (
         judged.group_by(KEYS)
         .agg(pl.len().alias("messages"), *means, pl.col("seconds").median())
-        .sort("score", "messages", descending=True)
+        .sort("rubric", "score", "messages", descending=[False, True, True])
     )
 
 

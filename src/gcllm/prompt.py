@@ -1,21 +1,37 @@
 """Turn a change into a prompt, and a model reply into a commit message."""
 
+import hashlib
 import re
 from dataclasses import dataclass
 from importlib.resources import files
+from pathlib import Path
 
 from .gitops import Change, FileChange
 
-PROMPT_VERSION = "commit-v1"
+DEFAULT_VERSION = "commit-v1"
 CHARS_PER_TOKEN = 2.5  # code tokenizes densely; measured on Qwen3 with diffs
-RESERVED_TOKENS = 700  # system prompt, file list, style examples and the reply
+PROSE_CHARS_PER_TOKEN = 4  # the instructions
+LIST_CHARS_PER_TOKEN = 3  # paths
+RESERVED_TOKENS = 700  # system prompt, style examples and the reply
+MIN_DIFF_TOKENS = 80  # a time limit never leaves less of the diff than this
 MIN_FILE_CHARS = 400
+FILES = "Files changed:\n"
+DIFF_START = "\n\nDiff:\n"
+LEFT_OUT = re.compile(r"\n?\[the diff of (\d+) more files? is not shown\]\s*$")
+MORE = re.compile(r"- \.\.\. and (\d+) more")
+REQUEST = "\n\nWrite the commit message for this change."
 NOISE = re.compile(
     r"(^|/)(uv\.lock|poetry\.lock|Pipfile\.lock|package-lock\.json|yarn\.lock|pnpm-lock\.yaml"
     r"|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock)$|\.min\.(js|css)$|\.map$|\.snap$"
 )
 THINK = re.compile(r"<think>(.*?)</think>", re.DOTALL)
-PREFIX = re.compile(r"^(commit message|commit|subject|message)\s*:\s*", re.IGNORECASE)
+PREFIX = re.compile(
+    r"^(?:[-*]\s+)?"
+    r"(?:git commit(?: -m)?\s*(?=[\"'`])"
+    r"|(?:the |here is the )?(?:commit message|commit|subject|message)(?: is)?\s*:\s*)?",
+    re.IGNORECASE,
+)
+CONVENTIONAL = re.compile(r"^\S+:(\s|$)")  # feat: ..., fix(ci): ..., docs/readme: ...
 
 
 @dataclass(frozen=True)
@@ -23,6 +39,7 @@ class Prompt:
     system: str
     user: str
     truncated: bool
+    version: str = DEFAULT_VERSION
 
 
 @dataclass(frozen=True)
@@ -31,8 +48,27 @@ class Reply:
     reasoning: str
 
 
-def system_prompt(version: str = PROMPT_VERSION) -> str:
-    return files("gcllm").joinpath("prompts", f"{version}.md").read_text(encoding="utf-8").strip()
+def versions() -> list[str]:
+    """The system prompts shipped with gcllm."""
+    names = [item.name for item in files("gcllm").joinpath("prompts").iterdir()]
+    return sorted(name.removesuffix(".md") for name in names if name.endswith(".md"))
+
+
+def load(name: str = DEFAULT_VERSION) -> tuple[str, str]:
+    """A system prompt and the version it is logged under.
+
+    `name` is one of `versions()`, or the path of a Markdown file of your own: that one is
+    logged as its name and a hash of its text, so an edited prompt is a new version.
+    """
+    if name in versions():
+        text = files("gcllm").joinpath("prompts", f"{name}.md").read_text(encoding="utf-8")
+        return name, text.strip()
+    path = Path(name).expanduser()
+    if path.suffix == ".md" and path.is_file():
+        text = path.read_text(encoding="utf-8").strip()
+        return f"{path.stem}@{hashlib.sha256(text.encode()).hexdigest()[:8]}", text
+    known = ", ".join(versions())
+    raise LookupError(f"unknown prompt {name!r}: use one of {known}, or the path of a .md file")
 
 
 def split_files(diff: str) -> list[str]:
@@ -71,8 +107,12 @@ def compact(diff: str, budget_chars: int) -> tuple[str, bool]:
     """Fit a diff into about `budget_chars`.
 
     Lock files are summarized. When the rest is still too long, as many files as can get a
-    useful share are shown (clipped if needed) and the others are only named.
+    useful share are shown (clipped if needed) and the others are counted: the list of files
+    that precedes the diff in a prompt already names them.
     """
+    # A diff that was compacted before ends by counting the files it left out.
+    earlier = LEFT_OUT.search(diff)
+    diff = diff[: earlier.start()] if earlier else diff
     chunks = []
     for chunk in split_files(diff):
         header = chunk.splitlines()[0]
@@ -81,10 +121,13 @@ def compact(diff: str, budget_chars: int) -> tuple[str, bool]:
             chunks.append(f"{header}\n[generated or lock file: content not shown]")
         else:
             chunks.append(_strip_headers(chunk))
-    if sum(len(c) for c in chunks) <= budget_chars:
-        return "\n".join(chunks), False
-    shown = max(budget_chars // MIN_FILE_CHARS, 1)
-    named = [f"{c.splitlines()[0]}\n[diff not shown]" for c in chunks[shown:]]
+    before = int(earlier[1]) if earlier else 0
+    fits = sum(len(c) for c in chunks) <= budget_chars
+    shown = len(chunks) if fits else min(max(budget_chars // MIN_FILE_CHARS, 1), len(chunks))
+    left = len(chunks) - shown + before
+    rest = [f"[the diff of {left} more file{'s' if left > 1 else ''} is not shown]"] * (left > 0)
+    if fits:
+        return "\n".join([*chunks, *rest]), bool(rest)
     chunks = chunks[:shown]
     # Give every shown file a fair share, then hand what short files leave over to the long ones.
     share = budget_chars // len(chunks)
@@ -92,7 +135,7 @@ def compact(diff: str, budget_chars: int) -> tuple[str, bool]:
     long = sum(1 for c in chunks if len(c) >= share)
     limit = share + spare // max(long, 1)
     clipped = [_clip(c, limit)[0] for c in chunks]
-    return "\n".join([*clipped, *named]), True
+    return "\n".join([*clipped, *rest]), True
 
 
 def _describe(change: FileChange) -> str:
@@ -102,29 +145,109 @@ def _describe(change: FileChange) -> str:
     return f"- {name} ({verb + ', ' if verb else ''}{counts})"
 
 
-def build(change: Change, n_ctx: int, subjects: list[str], reasoning: bool = False) -> Prompt:
-    """The prompt for a change, sized to a context window of `n_ctx` tokens."""
-    budget = int(max(n_ctx - RESERVED_TOKENS, 256) * CHARS_PER_TOKEN)
-    diff, truncated = compact(change.diff, budget)
-    parts = []
+def capacity(n_ctx: int, system_chars: int, max_prompt_tokens: int | None = None) -> int:
+    """Tokens the list of files and the diff may take together.
+
+    It is what the context window leaves and, with a time limit, what the model can read in
+    that time once the system prompt is paid for.
+    """
+    tokens = max(n_ctx - RESERVED_TOKENS, 256)
+    if max_prompt_tokens is not None:
+        tokens = min(tokens, max_prompt_tokens - system_chars // PROSE_CHARS_PER_TOKEN)
+    return max(tokens, MIN_DIFF_TOKENS * 2)
+
+
+def cut_list(lines: list[str], tokens: int) -> list[str]:
+    """A list of files cut to about `tokens`: as many as fit, then how many more there are."""
+    more = MORE.fullmatch(lines[-1]) if lines else None
+    files = lines[:-1] if more else lines
+    total = len(files) + (int(more[1]) if more else 0)
+    kept: list[str] = []
+    size = 0
+    for line in files:
+        size += len(line) + 1
+        if kept and size > tokens * LIST_CHARS_PER_TOKEN:
+            break
+        kept.append(line)
+    return kept if len(kept) == total else [*kept, f"- ... and {total - len(kept)} more"]
+
+
+def diff_budget(tokens: int, listed: list[str]) -> int:
+    """Characters of diff to show once the list of files has taken its part of `tokens`."""
+    used = sum(len(line) + 1 for line in listed) / LIST_CHARS_PER_TOKEN
+    return int(max(tokens - used, MIN_DIFF_TOKENS) * CHARS_PER_TOKEN)
+
+
+@dataclass(frozen=True)
+class Limits:
+    """What bounds a prompt's size."""
+
+    n_ctx: int = 2048  # the model's context window, in tokens
+    max_prompt_tokens: int | None = None  # what the model can read in the time allowed
+
+
+def build(
+    change: Change,
+    limits: Limits,
+    subjects: list[str],
+    reasoning: bool = False,
+    version: str = DEFAULT_VERSION,
+) -> Prompt:
+    """The prompt for a change, sized to the context window and to the time allowed."""
+    version, system = load(version)
+    tokens = capacity(limits.n_ctx, len(system), limits.max_prompt_tokens)
+    # The list of files may take a third of the room: the diff says more.
+    listed = cut_list([_describe(f) for f in change.files], tokens // 3)
+    diff, truncated = compact(change.diff, diff_budget(tokens, listed))
+    user = FILES + "\n".join(listed) + DIFF_START + diff + REQUEST
     if subjects:
         examples = "\n".join(f"- {s}" for s in subjects)
-        parts.append(f"Recent commit messages in this repository (match their style):\n{examples}")
-    parts.append("Files changed:\n" + "\n".join(_describe(f) for f in change.files))
-    parts.append(f"Diff:\n{diff}")
-    parts.append("Write the commit message for this change.")
-    user = "\n\n".join(parts)
+        user = (
+            f"Recent commit messages in this repository (match their style):\n{examples}\n\n{user}"
+        )
     if not reasoning:
         user += " /no_think"  # Qwen3's switch for answering without a reasoning block
-    return Prompt(system_prompt(), user, truncated)
+    return Prompt(system, user, truncated or len(listed) != len(change.files), version)
+
+
+def _parts(user: str) -> tuple[str, list[str], str, str] | None:
+    """A logged user prompt as (what precedes the files, their list, the diff, what follows)."""
+    intro, files, rest = user.partition(FILES)
+    listed, start, rest = rest.partition(DIFF_START)
+    diff, end, tail = rest.rpartition(REQUEST)
+    return (
+        (intro + files, listed.splitlines(), diff, end + tail) if files and start and end else None
+    )
+
+
+def refit(user: str, system: str, max_prompt_tokens: int | None) -> str:
+    """A logged user prompt cut to what a time limit allows (None: unchanged)."""
+    parts = _parts(user)
+    if parts is None or max_prompt_tokens is None:
+        return user
+    intro, listed, diff, tail = parts
+    tokens = capacity(1 << 30, len(system), max_prompt_tokens)
+    listed = cut_list(listed, tokens // 3)
+    diff = compact(diff, diff_budget(tokens, listed))[0]
+    return intro + "\n".join(listed) + DIFF_START + diff + tail
 
 
 def shorten(user: str) -> str:
     """A logged user prompt with half of its diff, for a model whose context it does not fit."""
-    head, mark, tail = user.rpartition("\n\nWrite the commit message")
-    if not mark:
+    parts = _parts(user)
+    if parts is None:
         return user[: len(user) // 2]
-    return head[: len(head) // 2] + "\n[... the rest of the diff is not shown]" + mark + tail
+    intro, listed, diff, tail = parts
+    cut = diff[: len(diff) // 2] + "\n[... the rest of the diff is not shown]"
+    return intro + "\n".join(listed) + DIFF_START + cut + tail
+
+
+def _subject(line: str) -> str:
+    """The subject line without the wrappers small models put around it."""
+    subject = PREFIX.sub("", line).strip().strip("`\"'").strip().removesuffix(".")
+    if subject[:1].islower() and not CONVENTIONAL.match(subject):
+        subject = subject[0].upper() + subject[1:]
+    return subject
 
 
 def parse(raw: str) -> Reply:
@@ -140,10 +263,9 @@ def parse(raw: str) -> Reply:
         lines.pop(0)
     if not lines:
         return Reply("", reasoning)
-    subject = PREFIX.sub("", lines[0]).strip().strip("`\"'").strip()
-    subject = subject.removesuffix(".")
     body = [line for line in lines[1:] if not line.startswith("```")]
     while body and not body[-1]:
         body.pop()
+    subject = _subject(lines[0])
     message = "\n".join([subject, *body]) if any(body) else subject
     return Reply(message.strip(), reasoning)

@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .. import daemon, models, paths
+from .. import daemon, models, paths, speed
 from ..config import ServerConfig
 from . import BackendError, Request, Result
 
@@ -42,6 +42,11 @@ class LocalBackend:
     def socket_path(self) -> Path:
         return daemon.socket_path(self.model_path(), self.server.n_ctx)
 
+    def prompt_budget(self, max_seconds: float, cold: bool | None = None) -> int | None:
+        if cold is None:
+            cold = not daemon.is_alive(self.socket_path())
+        return speed.prompt_tokens(max_seconds, speed.load(self.model), cold)
+
     def status(self) -> dict[str, Any] | None:
         """The running server's answer to a ping, or None if it is not running."""
         path = self.socket_path()
@@ -67,7 +72,9 @@ class LocalBackend:
         """Start the server in the background and wait until it accepts connections."""
         model_path = self.model_path()
         if not model_path.is_file():
-            raise BackendError(f"model {self.model} is not downloaded: run `gcllm setup`")
+            raise BackendError(
+                f"model {self.model} is not downloaded: run `gcllm models pull {self.model}`"
+            )
         if importlib.util.find_spec("llama_cpp") is None:
             raise BackendError(
                 "the local backend needs llama-cpp-python: install it with "
@@ -97,8 +104,10 @@ class LocalBackend:
         raise BackendError(f"the model server did not start (see {daemon.log_path()})")
 
     def generate(self, request: Request) -> Result:
+        began = time.monotonic()
         path = self.socket_path()
-        if not daemon.is_alive(path):
+        cold = not daemon.is_alive(path)
+        if cold:
             self.start()
         payload = {
             "op": "generate",
@@ -119,10 +128,19 @@ class LocalBackend:
             raise BackendError(f"the model server failed: {err}") from err
         if not reply.get("ok"):
             raise BackendError(reply.get("error", "generation failed"), reply.get("code", "error"))
-        return Result(
+        result = Result(
             text=reply["text"],
             model=self.model_path().name,
-            latency_ms=int(reply.get("latency_ms", 0)),
+            latency_ms=int((time.monotonic() - began) * 1000),  # with the start, if there was one
             prompt_tokens=int(reply.get("prompt_tokens", 0)),
             completion_tokens=int(reply.get("completion_tokens", 0)),
+            prompt_evaluated=int(reply.get("prompt_evaluated", 0)),
+            prompt_ms=int(reply.get("prompt_ms", 0)),
+            completion_ms=int(reply.get("completion_ms", 0)),
         )
+        if request.json_schema is None:  # constrained replies generate at another speed
+            # What a cold request spent on anything but reading and writing was the start.
+            working = result.prompt_ms + result.completion_ms
+            start_s = max(result.latency_ms - working, 0) / 1000 if cold and working else None
+            speed.record(self.model, result, start_s)
+        return result

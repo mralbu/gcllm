@@ -1,8 +1,8 @@
 """Generate messages for changes already in the log, without committing anything.
 
-This is the quick way to compare models, prompts and settings on your own history: each run
-adds one candidate per committed change (source "eval"), `gcllm judge` grades them, and
-`gcllm report` puts them next to the messages that were really used.
+This is the quick way to compare models, prompts and time limits on your own history: each run
+adds one candidate per committed change (source "eval"), `gcllm evals label` grades them
+against the message that was committed, and `gcllm evals report` puts them side by side.
 """
 
 from collections.abc import Iterable, Iterator
@@ -11,10 +11,19 @@ from dataclasses import dataclass, replace
 from . import prompt
 from .backends import Backend, BackendError, Request, Result
 from .config import GenerationConfig
-from .logs import reference, sessions
+from .logs import full_prompt, reference, sessions
 from .store import Turn, new_id, now
 
 SHORTEN_ATTEMPTS = 4  # tries per change, halving the diff when it does not fit the model
+
+
+@dataclass(frozen=True)
+class Variant:
+    """What makes one run's candidates different from another's for the same change."""
+
+    model: str  # as the backend names it
+    prompt: str  # the prompt version
+    max_seconds: float  # the time limit the diff was cut for (0: none)
 
 
 @dataclass(frozen=True)
@@ -24,21 +33,31 @@ class Generated:
     error: str | None = None
 
 
-def _key(turn: Turn) -> tuple[str, str | None, str | None]:
-    return (turn.session_id, turn.params.get("model_id"), turn.prompt_version)
+def variant(backend: Backend, settings: GenerationConfig) -> Variant:
+    limited = backend.prompt_budget(settings.max_seconds, cold=False) is not None
+    version, _ = prompt.load(settings.prompt)
+    return Variant(backend.model, version, settings.max_seconds if limited else 0.0)
 
 
-def pending(turns: Iterable[Turn], model: str, source: str | None) -> tuple[list[Turn], int]:
-    """The committed changes this model and prompt have no candidate for, and how many have one."""
+def _variant(turn: Turn) -> tuple[str, Variant]:
+    params = turn.params
+    made = Variant(
+        params.get("model_id", ""), turn.prompt_version or "", params.get("max_seconds", 0.0)
+    )
+    return turn.session_id, made
+
+
+def pending(turns: Iterable[Turn], wanted: Variant, source: str | None) -> tuple[list[Turn], int]:
+    """The committed changes with no candidate of this variant, and how many have one."""
     groups = sessions(turns)
-    done = {_key(turn) for group in groups for turn in group if turn.source == "eval"}
+    done = {_variant(turn) for group in groups for turn in group if turn.source == "eval"}
     todo = []
     skipped = 0
     for group in groups:
         ref = reference(group)
         if ref is None or (source and ref.source != source):
             continue
-        if (ref.session_id, model, prompt.PROMPT_VERSION) in done:
+        if (ref.session_id, wanted) in done:
             skipped += 1
         else:
             # Carry the session's last position, so the candidate is appended after it.
@@ -46,11 +65,13 @@ def pending(turns: Iterable[Turn], model: str, source: str | None) -> tuple[list
     return sorted(todo, key=lambda turn: turn.timestamp), skipped
 
 
-def _generate(backend: Backend, settings: GenerationConfig, user: str) -> tuple[Result, str]:
+def _generate(
+    backend: Backend, settings: GenerationConfig, system: str, user: str
+) -> tuple[Result, str]:
     """The model's reply, and the prompt it fitted: halved while it exceeds the context."""
     for attempt in range(SHORTEN_ATTEMPTS):
         request = Request(
-            system=prompt.system_prompt(),
+            system=system,
             user=user,
             max_tokens=settings.max_tokens,
             temperature=settings.temperature,
@@ -67,9 +88,14 @@ def _generate(backend: Backend, settings: GenerationConfig, user: str) -> tuple[
     raise AssertionError("unreachable")  # the loop returns or raises
 
 
-def _candidate(backend: Backend, settings: GenerationConfig, ref: Turn) -> Turn:
-    # The change is shown as it was when it was logged, unless this model cannot hold it.
-    result, user = _generate(backend, settings, ref.prompt)
+def _candidate(
+    backend: Backend, settings: GenerationConfig, ref: Turn, made: Variant, budget: int | None
+) -> Turn:
+    _, system = prompt.load(settings.prompt)
+    # The change is shown as fully as it was logged, less what the time limit takes away
+    # and what this model cannot hold.
+    whole = full_prompt(ref)
+    result, user = _generate(backend, settings, system, prompt.refit(whole, system, budget))
     reply = prompt.parse(result.text)
     if not reply.message:
         raise BackendError("the model returned no commit message")
@@ -80,16 +106,19 @@ def _candidate(backend: Backend, settings: GenerationConfig, ref: Turn) -> Turn:
         timestamp=now(),
         source="eval",
         prompt=user,
-        truncated=ref.truncated or user != ref.prompt,
+        full_prompt=None,
+        truncated=ref.truncated or user != whole,
         message=reply.message,
         outcome="eval",
         final_message=None,
         commit_sha=None,
         backend=backend.name,
         model=result.model,
-        prompt_version=prompt.PROMPT_VERSION,
+        prompt_version=made.prompt,
         params={
-            "model_id": backend.model,
+            "model_id": made.model,
+            "max_seconds": made.max_seconds,
+            "max_prompt_tokens": budget,
             "max_tokens": settings.max_tokens,
             "temperature": settings.temperature,
             "top_k": settings.top_k,
@@ -104,9 +133,15 @@ def _candidate(backend: Backend, settings: GenerationConfig, ref: Turn) -> Turn:
 
 
 def run(backend: Backend, settings: GenerationConfig, todo: Iterable[Turn]) -> Iterator[Generated]:
-    """A candidate for each change in `todo` (as `pending` returns them)."""
+    """A candidate for each change in `todo` (as `pending` returns them).
+
+    The time limit is applied as for a commit made while the model is loaded, and with the
+    speed known when the run starts, so that every change of a run is cut the same way.
+    """
+    made = variant(backend, settings)
+    budget = backend.prompt_budget(settings.max_seconds, cold=False)
     for ref in todo:
         try:
-            yield Generated(ref, _candidate(backend, settings, ref))
+            yield Generated(ref, _candidate(backend, settings, ref, made, budget))
         except BackendError as err:
             yield Generated(ref, None, str(err))

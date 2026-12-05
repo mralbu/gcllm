@@ -17,7 +17,7 @@ from gcllm.store import Store
 
 from .conftest import FakeBackend, run_git
 
-RUBRIC = judge.load_rubric()
+RUBRIC = judge.load_rubric(name=judge.CANDIDATE_RUBRIC)
 BINARY = bytes(range(256))
 
 
@@ -91,6 +91,7 @@ def test_every_commit_becomes_a_task(busy: Path, store: Store, tmp_path: Path) -
         "tests/expected_base",
         "tests/expected_tree",
         "tests/judge.toml",
+        "tests/reference.txt",
         "tests/reward.toml",
         "tests/test.sh",
     ]
@@ -117,6 +118,11 @@ def test_task_toml_describes_the_change(busy: Path, store: Store, tmp_path: Path
         "Rework the tools\n\nSeveral kinds of change.\n"
     )
     assert (task / "tests/judge.toml").read_text() == RUBRIC.text
+    # The rubric compares the agent's message with the one that was committed.
+    assert 'reference = "/tests/reference.txt"' in RUBRIC.text
+    assert (task / "tests/reference.txt").read_text() == (
+        "Rework the tools\n\nSeveral kinds of change.\n"
+    )
     assert (task / "tests/change.diff").read_text().startswith("Files changed:\n- ")
     assert "Write the commit message" not in (task / "tests/change.diff").read_text()
 
@@ -342,9 +348,8 @@ def test_a_snapshot_that_does_not_apply_is_left_out(
 ) -> None:
     import_all(busy, store)
     turn = list(store.turns())[-1]
-    task = harbor.task_files(
-        [turn], turn, store.load_snapshot(turn.snapshot or ""), RUBRIC, Options(), {}
-    )
+    item = harbor.Item([turn], turn)
+    task = harbor.task_files(item, store.load_snapshot(turn.snapshot or ""), RUBRIC, Options(), {})
     task["environment/fixture/pre/app.py"] = b"something else\n"
     root = tmp_path / "out" / "broken"
     assert not harbor._export_one(root, task)
@@ -355,8 +360,8 @@ def test_without_a_judge_only_the_checks_grade(busy: Path, store: Store, tmp_pat
     import_all(busy, store)
     export(store, tmp_path / "out", judge=False)
     task = newest_task(tmp_path / "out", store)
-    assert not (task / "tests/judge.toml").exists()
-    assert not (task / "tests/reward.toml").exists()
+    for name in ("judge.toml", "reward.toml", "reference.txt"):
+        assert not (task / "tests" / name).exists()
     assert "env" not in tomllib.loads((task / "task.toml").read_text())["verifier"]
 
 
@@ -409,15 +414,15 @@ def test_cli_exports_and_reports(
 ) -> None:
     monkeypatch.chdir(busy)
     runner = CliRunner()
-    assert runner.invoke(cli, ["import", "--all-authors"], prog_name=APP_NAME).exit_code == 0
+    assert (
+        runner.invoke(cli, ["evals", "import", "--all-authors"], prog_name=APP_NAME).exit_code == 0
+    )
     out = tmp_path / "dataset"
-    result = runner.invoke(
-        cli, ["export", "harbor", str(out), "--repo", "project"], prog_name=APP_NAME
-    )
-    assert (result.exit_code, result.stdout) == (0, f"exported 3 task(s) to {out}\n")
-    result = runner.invoke(
-        cli, ["export", "harbor", str(out), "--source", "gcllm"], prog_name=APP_NAME
-    )
-    assert result.stdout == f"exported 0 task(s) to {out}\n"
+    export = ["evals", "export", str(out), "--format", "harbor"]
+    result = runner.invoke(cli, [*export, "--repo", "project"], prog_name=APP_NAME)
+    assert (result.exit_code, result.stdout) == (0, f"exported 3 change(s) to {out}\n")
+    assert len(list(out.glob("*/task.toml"))) == 3
+    result = runner.invoke(cli, [*export, "--source", "gcllm"], prog_name=APP_NAME)
+    assert result.stdout == f"exported 0 change(s) to {out}\n"
     assert "skipped 3: other source" in result.stderr
     assert gitops.head(busy)

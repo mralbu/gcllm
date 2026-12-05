@@ -1,3 +1,7 @@
+import re
+from pathlib import Path
+
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -25,6 +29,26 @@ def test_parse_strips_reasoning_quotes_and_period() -> None:
 
 def test_parse_drops_labels_and_code_fences() -> None:
     assert prompt.parse("```\nCommit message: Fix typo\n```").message == "Fix typo"
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ("- Update the README", "Update the README"),
+        ("* update the README", "Update the README"),
+        ('git commit -m "Add a cache"', "Add a cache"),
+        ('Git commit "Add a cache', "Add a cache"),
+        ("Git commit hooks for linting", "Git commit hooks for linting"),
+        ("The commit message is: Add a cache", "Add a cache"),
+        ("Here is the commit message: add a cache.", "Add a cache"),
+        ("just added a cache", "Just added a cache"),
+        ("fix(ci): pin the runner", "fix(ci): pin the runner"),
+        ("docs: explain the cache", "docs: explain the cache"),
+        ("Commit to the cache", "Commit to the cache"),
+    ],
+)
+def test_parse_removes_the_wrappers_small_models_add(raw: str, message: str) -> None:
+    assert prompt.parse(raw).message == message
 
 
 def test_parse_keeps_a_body() -> None:
@@ -61,29 +85,80 @@ def test_compact_summarizes_lock_files() -> None:
 
 
 @given(st.lists(st.integers(1, 400), min_size=1, max_size=30), st.integers(500, 6000))
-def test_compact_respects_the_budget_and_names_every_file(sizes: list[int], budget: int) -> None:
+def test_compact_respects_the_budget_and_accounts_for_every_file(
+    sizes: list[int], budget: int
+) -> None:
     diff = "".join(diff_for(f"f{i}.py", n) for i, n in enumerate(sizes))
     text, truncated = prompt.compact(diff, budget)
-    for i in range(len(sizes)):
-        assert f"diff --git a/f{i}.py" in text
-    per_file_overhead = len("diff --git a/f99.py b/f99.py\n[... 400 more lines not shown]\n")
+    shown = text.count("diff --git ")
+    left = re.search(r"the diff of (\d+) more files? is not shown", text)
+    assert shown + (int(left[1]) if left else 0) == len(sizes)
+    # Each shown file may end with a note on what was clipped; one line counts the others.
+    notes = shown * len("[... 400 more lines not shown]\n") + 50
     if truncated:
-        assert len(text) <= budget + len(sizes) * per_file_overhead
+        assert len(text) <= budget + notes
     else:
         assert "not shown" not in text
 
 
-def test_compact_names_the_files_it_cannot_show() -> None:
+def test_compact_counts_the_files_it_cannot_show() -> None:
     diff = "".join(diff_for(f"f{i}.py", 100) for i in range(20))
     text, truncated = prompt.compact(diff, 1000)
     assert truncated
     assert "+line 0 of f0.py" in text
-    assert "+line 0 of f19.py" not in text
-    assert "diff --git a/f19.py b/f19.py\n[diff not shown]" in text
+    assert "+line 0 of f1.py" in text
+    assert "f2.py" not in text
+    assert text.endswith("[the diff of 18 more files is not shown]")
+    assert prompt.compact(diff, 7600)[0].endswith("[the diff of 1 more file is not shown]")
+    # Compacting what was compacted keeps count of the files left out before.
+    again, truncated = prompt.compact(text, 400)
+    assert truncated
+    assert again.endswith("[the diff of 19 more files is not shown]")
+    assert prompt.compact(text, 100_000) == (text, True)
+
+
+def many_files(count: int) -> Change:
+    files = tuple(FileChange(f"src/package/module_{i}.py", 5, 0, "A") for i in range(count))
+    diff = "".join(diff_for(f.path, 5) for f in files)
+    return Change("project", "abc", "0" * 40, files, patch=diff, diff=diff)
+
+
+def test_a_long_list_of_files_is_cut_to_a_share_of_the_prompt() -> None:
+    whole = prompt.build(many_files(8), prompt.Limits(), [])
+    assert "more" not in whole.user
+    timed = prompt.build(many_files(200), prompt.Limits(2048, 450), [])
+    listed = timed.user.split("\n\nDiff:\n")[0].splitlines()
+    assert listed[1] == "- src/package/module_0.py (added, +5 -0)"
+    assert listed[-1] == f"- ... and {200 - (len(listed) - 2)} more"
+    assert timed.truncated
+    assert len(timed.user) < 450 * prompt.LIST_CHARS_PER_TOKEN
+    # Without a time limit it is the context window that bounds the list.
+    fits = prompt.build(many_files(200), prompt.Limits(2048), [])
+    assert len(fits.user) < (2048 - prompt.RESERVED_TOKENS) * prompt.LIST_CHARS_PER_TOKEN
+    # A logged prompt is cut for a time limit in the same way.
+    again = prompt.refit(fits.user, fits.system, 450)
+    assert again == timed.user
+
+
+@given(st.integers(1, 60), st.integers(0, 1000), st.integers(0, 1000))
+def test_the_file_list_accounts_for_every_file(count: int, first: int, second: int) -> None:
+    whole = [f"- src/module_{i}.py (+{i} -0)" for i in range(count)]
+
+    def total(lines: list[str]) -> int:
+        more = prompt.MORE.fullmatch(lines[-1])
+        named = lines[:-1] if more else lines
+        assert named == whole[: len(named)]
+        assert named
+        return len(named) + (int(more[1]) if more else 0)
+
+    cut = prompt.cut_list(whole, first)
+    assert total(cut) == count
+    assert total(prompt.cut_list(cut, second)) == count  # cutting again loses no file
+    assert prompt.cut_list(cut, first) == cut
 
 
 def test_build_lists_files_and_turns_reasoning_off_by_default() -> None:
-    built = prompt.build(change(diff_for("a.py", 2)), 2048, [])
+    built = prompt.build(change(diff_for("a.py", 2)), prompt.Limits(), [])
     assert "- a.py (+3 -1)" in built.user
     assert "- old.py -> new.py (renamed, +2 -0)" in built.user
     assert built.user.endswith("/no_think")
@@ -92,22 +167,85 @@ def test_build_lists_files_and_turns_reasoning_off_by_default() -> None:
 
 
 def test_build_with_reasoning_and_style_examples() -> None:
-    built = prompt.build(change(diff_for("a.py", 2)), 2048, ["fix: typo"], reasoning=True)
+    built = prompt.build(change(diff_for("a.py", 2)), prompt.Limits(), ["fix: typo"], True)
     assert "/no_think" not in built.user
     assert "- fix: typo" in built.user
 
 
 def test_build_truncates_to_the_context_window() -> None:
-    built = prompt.build(change(diff_for("a.py", 5000)), 1024, [])
+    built = prompt.build(change(diff_for("a.py", 5000)), prompt.Limits(1024), [])
     assert built.truncated
     assert len(built.user) < 1024 * prompt.CHARS_PER_TOKEN
+
+
+def test_build_cuts_the_diff_to_what_can_be_read_in_time() -> None:
+    whole = prompt.build(change(diff_for("a.py", 100)), prompt.Limits(), [])
+    timed = prompt.build(change(diff_for("a.py", 100)), prompt.Limits(2048, 400), [])
+    assert (whole.truncated, timed.truncated) == (False, True)
+    assert len(timed.user) < 400 * prompt.CHARS_PER_TOKEN < len(whole.user)
+    assert "+line 0 of a.py" in timed.user
+    # A change that is short enough is shown whole, whatever the limit.
+    small = change(diff_for("a.py", 3))
+    limited = prompt.build(small, prompt.Limits(2048, 400), [])
+    assert limited.user == prompt.build(small, prompt.Limits(), []).user
+
+
+@given(st.integers(0, 4000), st.integers(0, 3000), st.one_of(st.none(), st.integers(0, 5000)))
+def test_a_time_limit_only_ever_shrinks_the_room_for_the_change(
+    n_ctx: int, system: int, tokens: int | None
+) -> None:
+    room = prompt.capacity(n_ctx, system, tokens)
+    assert prompt.MIN_DIFF_TOKENS < room <= prompt.capacity(n_ctx, system)
+    if tokens is not None:
+        assert room <= prompt.capacity(n_ctx, system, tokens + 100)
+    # However long the list of files, some of the diff is shown.
+    listed = prompt.cut_list([f"- file_{i}.py (+1 -0)" for i in range(500)], room // 3)
+    assert prompt.diff_budget(room, listed) >= room / 2 * prompt.CHARS_PER_TOKEN
+
+
+def test_prompt_versions() -> None:
+    assert prompt.DEFAULT_VERSION in prompt.versions()
+    assert "commit-v2" in prompt.versions()
+    for name in prompt.versions():
+        version, text = prompt.load(name)
+        assert (version, bool(text)) == (name, True)
+    built = prompt.build(change(diff_for("a.py", 2)), prompt.Limits(), [], version="commit-v2")
+    assert (built.version, built.system) == ("commit-v2", prompt.load("commit-v2")[1])
+    with pytest.raises(LookupError, match="unknown prompt 'nope': use one of commit-v1"):
+        prompt.load("nope")
+
+
+def test_a_prompt_of_your_own_is_versioned_by_its_text(tmp_path: Path) -> None:
+    path = tmp_path / "mine.md"
+    path.write_text("Describe the change in five words.\n")
+    version, text = prompt.load(str(path))
+    assert text == "Describe the change in five words."
+    assert version.startswith("mine@")
+    path.write_text("Describe the change in six words.\n")
+    assert prompt.load(str(path))[0] not in (version, "mine")
+
+
+def test_refit_cuts_a_logged_prompt_like_build_does() -> None:
+    logged = prompt.build(
+        change(diff_for("a.py", 300) + diff_for("b.py", 300)), prompt.Limits(), []
+    )
+    cut = prompt.refit(logged.user, logged.system, 400)
+    assert len(cut) < len(logged.user) / 3
+    assert cut.startswith("Files changed:\n- a.py (+3 -1)")
+    assert cut.endswith("Write the commit message for this change. /no_think")
+    assert "+line 0 of a.py" in cut
+    assert "+line 0 of b.py" not in cut  # room for one file only
+    assert "[the diff of 1 more file is not shown]" in cut
+    assert prompt.refit(logged.user, logged.system, None) == logged.user
+    assert prompt.refit(logged.user, logged.system, 100_000) == logged.user
+    assert prompt.refit("not a logged prompt", logged.system, 400) == "not a logged prompt"
 
 
 def test_shorten_halves_the_diff_and_keeps_the_request() -> None:
     user = "Files changed:\n- a (+9 -0)\n\nDiff:\n" + "+line\n" * 100
     user += "\n\nWrite the commit message for this change. /no_think"
     short = prompt.shorten(user)
-    assert len(short) < len(user) * 0.6
+    assert short.count("+line") == 50
     assert short.startswith("Files changed:\n- a (+9 -0)")
     assert short.endswith(
         "[... the rest of the diff is not shown]\n\n"

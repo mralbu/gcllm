@@ -20,6 +20,9 @@ class OpenAIBackend:
         self.api_key = api_key
         self.timeout = timeout
 
+    def prompt_budget(self, max_seconds: float, cold: bool | None = None) -> int | None:
+        return None  # gcllm does not know how fast someone else's server is
+
     def _body(self, request: Request) -> dict[str, Any]:
         body: dict[str, Any] = {
             "model": self.model,

@@ -1,0 +1,32 @@
+# Rubric for a commit message that can be compared with the one the author committed, in
+# Rewardkit's judge format (https://docs.harborframework.com/rewardkit/judge-criteria).
+#
+# `gcllm evals label` uses it for every message that was not itself committed: rejected and
+# regenerated proposals, drafts you edited, and `gcllm evals run` candidates. The reference is
+# the message that was committed. `gcllm evals export --format harbor` copies this file into
+# each task, where Rewardkit runs it as the verifier's judge; the [judge] table only matters there.
+
+[judge]
+judge = "openai/judge"
+files = ["/app/.gcllm/change.diff", "/app/.gcllm/message.txt"]
+reference = "/tests/reference.txt"
+
+[[criterion]]
+name = "accurate"
+description = "Everything the commit message says is true of the diff: it mentions no change that the diff does not contain."
+type = "binary"
+weight = 2.0
+
+[[criterion]]
+name = "same_change"
+description = "The commit message describes the same main change as the reference message, even if it uses different words or gives less detail."
+type = "binary"
+weight = 2.0
+
+[[criterion]]
+name = "specific"
+description = "The commit message is specific to this diff: a generic message such as 'Update files' or 'Fix bug' does not pass."
+type = "binary"
+
+[scoring]
+aggregation = "weighted-mean"

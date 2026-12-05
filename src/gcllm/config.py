@@ -1,9 +1,11 @@
 """Settings: defaults, overridden by `config.toml`, overridden by command-line options."""
 
 import tomllib
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
+
+import tomli_w
 
 from . import paths
 
@@ -18,15 +20,19 @@ class ConfigError(Exception):
 class GenerationConfig:
     """How commit messages are generated."""
 
-    backend: str = "local"  # "local" (managed llama.cpp server) or "openai" (any compatible URL)
+    backend: str = "local"  # "local" (gcllm's own model server) or "openai" (any compatible URL)
     model: str = DEFAULT_MODEL  # a name from `gcllm.models.CATALOG`, a GGUF path, or a remote id
     base_url: str = "http://127.0.0.1:11434/v1"  # openai backend only
     api_key_env: str = ""  # openai backend only: environment variable holding the key
     temperature: float = 0.7
     top_k: int = 40
     top_p: float = 0.9
-    max_tokens: int = 96
+    max_tokens: int = 64
     reasoning_max_tokens: int = 768
+    prompt: str = "commit-v1"  # a file under gcllm/prompts/
+    # Seconds a message may take. The diff shown to the model is cut to what this machine
+    # reads in that time (the speed is measured as you use it). 0: no limit.
+    max_seconds: float = 2.0
     # Recent commit subjects shown as style examples. Off by default: small models copy them.
     style_examples: int = 0
 
@@ -36,8 +42,10 @@ class ServerConfig:
     """The local model server. Smaller numbers mean less memory."""
 
     n_ctx: int = 2048  # context window in tokens; each extra 2048 costs about 230 MB
-    n_threads: int = 0  # 0: one per physical core, at most 8
-    idle_timeout: int = 300  # seconds without a request before the server exits
+    n_threads: int = 0  # 0: automatic
+    # Seconds without a request before the server exits. While it runs, a message takes well
+    # under a second less than after a fresh start; it holds about 1 GB.
+    idle_timeout: int = 1800
     start_timeout: int = 120  # seconds to wait for the model to load
 
 
@@ -46,7 +54,7 @@ class JudgeConfig:
     """The LLM judge that labels logged turns. It runs as a batch and is never kept loaded."""
 
     backend: str = "local"
-    model: str = "qwen3-4b"  # about 3 GB while judging; smaller models judge poorly
+    model: str = "qwen3-4b"  # 3.3 GB of its own while judging; smaller models judge poorly
     base_url: str = "http://127.0.0.1:11434/v1"
     api_key_env: str = ""
     samples: int = 1  # judge calls per message; the median is kept
@@ -104,3 +112,33 @@ def load(path: Path | None = None) -> Config:
     if not path.exists():
         return Config()
     return parse(path.read_text(encoding="utf-8"))
+
+
+def dumps(config: Config) -> str:
+    """The configuration as the text of a `config.toml`."""
+    return tomli_w.dumps(asdict(config))
+
+
+def _coerce(default: Any, value: str, key: str) -> Any:
+    """`value` (text from the command line) as the type of the setting it is for."""
+    try:
+        if isinstance(default, bool):
+            return {"true": True, "false": False}[value.lower()]
+        return type(default)(value)
+    except (KeyError, ValueError) as err:
+        raise ConfigError(f"{key} must be {type(default).__name__}") from err
+
+
+def set_value(text: str, key: str, value: str) -> str:
+    """The text of a `config.toml` with one setting changed (`key` is `section.name`)."""
+    section, _, name = key.partition(".")
+    defaults = Config()
+    if not hasattr(defaults, section) or not hasattr(getattr(defaults, section), name):
+        raise ConfigError(f"unknown setting {key!r}: see `gcllm config show`")
+    raw = tomllib.loads(text) if text.strip() else {}
+    raw.setdefault(section, {})[name] = _coerce(
+        getattr(getattr(defaults, section), name), value, key
+    )
+    made = tomli_w.dumps(raw)
+    parse(made)  # refuse to write a file that would not load
+    return made

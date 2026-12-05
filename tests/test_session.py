@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from gcllm import gitops, session
+from gcllm import gitops, prompt, session
 from gcllm.backends import BackendError
-from gcllm.config import Config
+from gcllm.config import Config, GenerationConfig
 from gcllm.store import Store
 
 from .conftest import FakeBackend, run_git
@@ -114,6 +114,53 @@ def test_a_prompt_that_does_not_fit_is_shortened(staged: Path) -> None:
     outcome = session.run(staged, backend, Config(), decisions(ACCEPT))
     assert outcome.message == "Add big module"
     assert len(backend.requests[1].user) < len(backend.requests[0].user)
+
+
+def test_a_time_limit_cuts_the_prompt_but_the_whole_change_is_logged(
+    staged: Path, tmp_path: Path
+) -> None:
+    (staged / "big.py").write_text("\n".join(f"v{i} = {i}" for i in range(200)))
+    run_git(staged, "add", "--all")
+    store = Store(tmp_path / "data")
+    backend = FakeBackend("Add big module", budget=300)
+    config = Config(generation=GenerationConfig(prompt="commit-v2", max_seconds=1.5))
+    session.run(staged, backend, config, decisions(ACCEPT), store=store)
+    (turn,) = store.turns()
+    assert turn.prompt == backend.requests[0].user
+    assert turn.truncated
+    assert turn.full_prompt is not None
+    assert len(turn.prompt) < 300 * prompt.CHARS_PER_TOKEN < len(turn.full_prompt)
+    assert "+v199 = 199" in turn.full_prompt
+    assert "+v199 = 199" not in turn.prompt
+    assert (turn.prompt_version, turn.params["max_seconds"]) == ("commit-v2", 1.5)
+    assert backend.requests[0].system == prompt.load("commit-v2")[1]
+
+
+def test_a_small_change_is_shown_whole_within_the_time_limit(staged: Path, tmp_path: Path) -> None:
+    store = Store(tmp_path / "data")
+    session.run(
+        staged, FakeBackend("Return two", budget=300), Config(), decisions(ACCEPT), store=store
+    )
+    (turn,) = store.turns()
+    assert (turn.truncated, turn.full_prompt) == (False, None)
+
+
+def test_no_time_limit_or_reasoning_shows_all_that_fits(staged: Path) -> None:
+    (staged / "big.py").write_text("\n".join(f"v{i} = {i}" for i in range(200)))
+    run_git(staged, "add", "--all")
+    seen: list[session.Candidate] = []
+
+    def ask(candidate: session.Candidate) -> session.Decision:
+        seen.append(candidate)
+        return session.Decision("decline")
+
+    unlimited = Config(generation=GenerationConfig(max_seconds=0))
+    session.run(staged, FakeBackend("Add big module", budget=300), unlimited, ask)
+    thinking = session.Options(reasoning=True)
+    session.run(staged, FakeBackend("Add big module", budget=300), Config(), ask, thinking)
+    for candidate in seen:
+        assert "+v199 = 199" in candidate.prompt
+        assert candidate.full_prompt is None
 
 
 def test_other_backend_errors_propagate(staged: Path) -> None:

@@ -32,6 +32,11 @@ class Result:
     latency_ms: int
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    # Where the time went, when the backend can tell (0 when it cannot). `prompt_evaluated`
+    # counts the prompt tokens actually read: fewer than `prompt_tokens` when a prefix was cached.
+    prompt_evaluated: int = 0
+    prompt_ms: int = 0
+    completion_ms: int = 0
 
 
 class Backend(Protocol):
@@ -39,6 +44,13 @@ class Backend(Protocol):
     model: str
 
     def generate(self, request: Request) -> Result: ...
+
+    def prompt_budget(self, max_seconds: float, cold: bool | None = None) -> int | None:
+        """The prompt tokens that fit a reply within `max_seconds`; None when unknown or unlimited.
+
+        `cold` says whether the model must be loaded first (None: as it is right now).
+        """
+        ...
 
 
 def create(backend: str, model: str, base_url: str, api_key_env: str, server: Any) -> Backend:

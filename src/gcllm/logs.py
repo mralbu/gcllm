@@ -61,6 +61,11 @@ def reference(session: list[Turn]) -> Turn | None:
     return None
 
 
+def full_prompt(turn: Turn) -> str:
+    """The turn's prompt with the most complete description of its change."""
+    return turn.full_prompt or turn.prompt
+
+
 def committed_message(turn: Turn) -> tuple[str, str]:
     """The label target and the text of the message that was committed."""
     if turn.final_message and turn.final_message != turn.message:

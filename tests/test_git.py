@@ -116,3 +116,19 @@ def test_working_tree_changes_unborn_branch_and_noise_files(tmp_path: Path) -> N
 
     with pytest.raises(git.GitError, match="unresolved merge conflict"):
         git._parse_porcelain_z("UU conflict.py\x00")
+
+
+@given(raw=st.text())
+def test_prepare_piped_diff_properties(raw: str) -> None:
+    if not raw.strip():
+        with pytest.raises(git.GitError, match="empty diff on stdin"):
+            git.prepare_piped_diff(raw)
+    else:
+        prepared = git.prepare_piped_diff(raw)
+        assert prepared == raw[: git.MAX_DIFF_CHARS]
+        assert len(prepared) <= git.MAX_DIFF_CHARS
+
+
+def test_prepare_piped_diff_truncates_large_input() -> None:
+    oversized = "a" * (git.MAX_DIFF_CHARS + 500)
+    assert len(git.prepare_piped_diff(oversized)) == git.MAX_DIFF_CHARS

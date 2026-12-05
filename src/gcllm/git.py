@@ -87,6 +87,13 @@ def head_sha(repo: Path) -> str | None:
     return proc.stdout.strip() if proc.returncode == 0 else None
 
 
+def prepare_piped_diff(raw: str) -> str:
+    """Validate and cap a diff read from stdin for prompt input."""
+    if not raw.strip():
+        raise GitError("empty diff on stdin")
+    return raw[:MAX_DIFF_CHARS]
+
+
 def staged_change(repo: Path) -> StagedChange:
     """Read the staged `--stat` and filtered diff, raising GitError if nothing is staged."""
     quiet = _git(repo, "diff", "--staged", "--quiet", check=False)

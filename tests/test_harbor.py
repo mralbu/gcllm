@@ -284,6 +284,17 @@ def test_a_declined_change_has_no_reference(repo: Path, store: Store, tmp_path: 
     assert (report.exported, dict(report.skipped)) == ([], {"not committed": 1})
 
 
+def test_a_change_without_its_snapshot_is_left_out(
+    busy: Path, store: Store, tmp_path: Path
+) -> None:
+    import_all(busy, store)
+    first, second, _third = store.turns()
+    (store.snapshots_dir / (first.snapshot or "")).unlink()
+    (store.snapshots_dir / (second.snapshot or "")).write_bytes(b"not an archive")
+    report = export(store, tmp_path / "out")
+    assert (len(report.exported), dict(report.skipped)) == (1, {"no snapshot": 2})
+
+
 def test_filters(busy: Path, store: Store, tmp_path: Path) -> None:
     import_all(busy, store)
     turn = list(store.turns())[-1]

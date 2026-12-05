@@ -12,6 +12,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import tarfile
 import tempfile
 from collections import Counter
 from collections.abc import Iterable
@@ -269,27 +270,51 @@ def _export_one(root: Path, task: dict[str, bytes]) -> bool:
     return True
 
 
+def _load(store: Store, ref: Turn) -> dict[str, bytes] | None:
+    """The change's snapshot, or None when there is none (too large, turned off, or deleted)."""
+    if ref.snapshot is None:
+        return None
+    try:
+        return store.load_snapshot(ref.snapshot)
+    except (OSError, tarfile.TarError):
+        return None
+
+
+def _export_session(
+    store: Store,
+    out: Path,
+    rubric: Rubric,
+    options: Options,
+    scores: dict[tuple[str, str], float],
+    session: list[Turn],
+) -> tuple[str | None, str | None]:
+    """Export one change: the task's name, or the reason the change was left out."""
+    ref = reference(session)
+    if ref is None:
+        return None, "not committed"
+    reason = _filtered(ref, options, scores.get((ref.turn_id, committed_message(ref)[0])))
+    if reason:
+        return None, reason
+    snapshot = _load(store, ref)
+    if snapshot is None:
+        return None, "no snapshot"
+    reason = _unsafe(snapshot, session, options.allow_secrets)
+    if reason:
+        return None, reason
+    task = task_files(session, ref, snapshot, rubric, options, scores)
+    if not _export_one(out / task_name(ref), task):
+        return None, "could not be rebuilt"
+    return task_name(ref), None
+
+
 def export(store: Store, out: Path, rubric: Rubric, options: Options) -> Report:
     """Write one task directory per committed change under `out` (an implicit dataset)."""
     report = Report()
     scores = latest_scores(store.labels())
     for session in sessions(store.turns()):
-        ref = reference(session)
-        if ref is None:
-            report.skipped["not committed"] += 1
-            continue
-        reason = _filtered(ref, options, scores.get((ref.turn_id, committed_message(ref)[0])))
-        if reason is None and ref.snapshot is None:
-            reason = "no snapshot"
-        if reason is None:
-            assert ref.snapshot is not None  # checked just above
-            snapshot = store.load_snapshot(ref.snapshot)
-            reason = _unsafe(snapshot, session, options.allow_secrets)
-        if reason is None:
-            task = task_files(session, ref, snapshot, rubric, options, scores)
-            if _export_one(out / task_name(ref), task):
-                report.exported.append(task_name(ref))
-                continue
-            reason = "could not be rebuilt"
-        report.skipped[reason] += 1
+        name, reason = _export_session(store, out, rubric, options, scores, session)
+        if name:
+            report.exported.append(name)
+        if reason:
+            report.skipped[reason] += 1
     return report

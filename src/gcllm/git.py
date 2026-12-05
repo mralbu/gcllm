@@ -1,7 +1,8 @@
 """Git helpers: staged diffs, interactive commit with outcome detection, and history import."""
 
+import fnmatch
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -49,6 +50,14 @@ class HistoricalCommit:
     diff_stat: str
     diff: str
     message: str
+
+
+@dataclass(frozen=True)
+class FileChange:
+    path: str
+    status: str
+    diff: str
+    old_path: str | None = None
 
 
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -116,6 +125,96 @@ def commit(
         return CommitOutcome(committed=False, sha=None, message=None)
     final_msg = _git(repo, "log", "-1", "--pretty=%B").stdout.strip()
     return CommitOutcome(committed=True, sha=after, message=final_msg)
+
+
+def _is_noise_file(rel_path: str) -> bool:
+    name = Path(rel_path).name
+    return any(
+        fnmatch.fnmatch(name, pat[2:]) or fnmatch.fnmatch(rel_path, pat[2:])
+        for pat in NOISE_EXCLUDES
+    )
+
+
+def _parse_porcelain_z(raw: str) -> list[tuple[str, str, str | None]]:
+    """Parse `git status --porcelain=v1 -z -uall` output into `(status, path, old_path)` tuples."""
+    tokens = raw.split("\x00")
+    entries: list[tuple[str, str, str | None]] = []
+    idx = 0
+    while idx < len(tokens):
+        token = tokens[idx]
+        idx += 1
+        if not token:
+            continue
+        xy = token[:2]
+        path = token[3:]
+        if "U" in xy or xy in {"AA", "DD"}:
+            raise GitError(f"unresolved merge conflict in {path}")
+        old_path: str | None = None
+        if ("R" in xy or "C" in xy) and idx < len(tokens):
+            old_path = tokens[idx]
+            idx += 1
+        entries.append((xy.strip() or "M", path, old_path))
+    return entries
+
+
+def _read_file_preview(repo: Path, rel_path: str, max_bytes: int) -> str:
+    target = repo / rel_path
+    if not target.is_file():
+        return "(not a regular file)"
+    raw = target.read_bytes()[:max_bytes]
+    if b"\x00" in raw:
+        return "(binary file)"
+    return raw.decode("utf-8", errors="replace")
+
+
+def _file_diff(
+    repo: Path,
+    status: str,
+    rel_path: str,
+    old_path: str | None,
+    *,
+    has_head: bool,
+) -> str:
+    if _is_noise_file(rel_path):
+        return "(diff omitted: generated or lock file)"
+    if status == "??":
+        return f"(untracked file)\n{_read_file_preview(repo, rel_path, MAX_DIFF_CHARS)}"
+    pathspecs = [old_path, rel_path] if old_path else [rel_path]
+    base_args = ["diff", "HEAD"] if has_head else ["diff", "--staged"]
+    diff = _git(repo, *base_args, "--no-color", "--no-ext-diff", "--", *pathspecs).stdout
+    if not diff.strip() and not has_head:
+        return _read_file_preview(repo, rel_path, MAX_DIFF_CHARS)
+    return diff[:MAX_DIFF_CHARS]
+
+
+def working_tree_changes(repo: Path) -> list[FileChange]:
+    """Return all staged, unstaged, and untracked file changes in `repo`."""
+    raw = _git(repo, "status", "--porcelain=v1", "-z", "-uall").stdout
+    parsed = _parse_porcelain_z(raw)
+    if not parsed:
+        raise GitError("working tree is clean")
+    has_head = head_sha(repo) is not None
+    return [
+        FileChange(
+            path=path,
+            status=status,
+            diff=_file_diff(repo, status, path, old_path, has_head=has_head),
+            old_path=old_path,
+        )
+        for status, path, old_path in parsed
+    ]
+
+
+def unstage_all(repo: Path) -> None:
+    """Clear the index without modifying the working tree."""
+    _git(repo, "reset", "--quiet")
+
+
+def stage_files(repo: Path, paths: Sequence[str]) -> None:
+    """Stage exact paths (including additions, modifications, and deletions)."""
+    if not paths:
+        raise GitError("no files to stage")
+    _git(repo, "add", "-A", "--", *paths)
 
 
 def user_email(repo: Path) -> str | None:

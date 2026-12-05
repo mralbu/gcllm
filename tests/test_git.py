@@ -4,6 +4,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from gcllm import git
 
@@ -71,3 +73,46 @@ def test_commit_without_editor_creates_commit(tmp_path: Path) -> None:
     assert outcome.sha is not None
     assert outcome.message == "feat: add hello"
     assert git.head_sha(repo) == outcome.sha
+
+
+@given(
+    items=st.lists(
+        st.tuples(
+            st.sampled_from(["M ", " M", "A ", "D ", "??", "R "]),
+            st.from_regex(r"[a-z][a-z0-9_ /-]{0,20}\.[a-z]{1,4}", fullmatch=True),
+        ),
+        min_size=1,
+        max_size=6,
+    )
+)
+def test_parse_porcelain_z_roundtrip(items: list[tuple[str, str]]) -> None:
+    chunks: list[str] = []
+    expected: list[tuple[str, str, str | None]] = []
+    for idx, (xy, path) in enumerate(items):
+        chunks.append(f"{xy} {path}\x00")
+        old_path: str | None = None
+        if "R" in xy:
+            old_path = f"orig_{idx}.txt"
+            chunks.append(f"{old_path}\x00")
+        expected.append((xy.strip(), path, old_path))
+
+    assert git._parse_porcelain_z("".join(chunks)) == expected
+
+
+def test_working_tree_changes_unborn_branch_and_noise_files(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    with pytest.raises(git.GitError, match="working tree is clean"):
+        git.working_tree_changes(repo)
+
+    (repo / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    (repo / "uv.lock").write_text("huge lockfile\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "app.py"], check=True)
+
+    changes = git.working_tree_changes(repo)
+    by_path = {c.path: c for c in changes}
+    assert set(by_path) == {"app.py", "uv.lock"}
+    assert "print('hi')" in by_path["app.py"].diff
+    assert "omitted" in by_path["uv.lock"].diff
+
+    with pytest.raises(git.GitError, match="unresolved merge conflict"):
+        git._parse_porcelain_z("UU conflict.py\x00")

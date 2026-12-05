@@ -24,6 +24,8 @@ gcllm                              # uses $GCLLM_MODEL, config.toml, or gemini/g
 gcllm -m qwen3:1.7b                # any model `llm` knows
 gcllm -p ./my-prompt.md            # custom system prompt
 gcllm --no-log                     # skip SQLite logging
+gcllm split                        # group working-tree files into atomic commits
+gcllm split --dry-run              # preview the split plan without committing
 ```
 
 `gcllm` generates a draft, shows it and prompts you to **accept** (`y`), **edit** (`e`, via
@@ -60,11 +62,11 @@ Settings resolve in order: **CLI flag → env var → `config.toml` → default*
 gcllm config path             # ~/.config/gcllm/config.toml (or $GCLLM_CONFIG)
 gcllm config show             # effective values and their source (default / config / env)
 gcllm config edit             # create starter config.toml if missing, open $EDITOR, validate
-gcllm config prompt [NAME]    # print active prompt, `commit`, `judge`, or a file path
+gcllm config prompt [NAME]    # print active prompt, `commit`, `judge`, `split`, or a file path
 ```
 
-Supported `config.toml` keys: `model`, `prompt`, `default_action` (`y`/`yes`, `e`/`edit`, `n`/`no`,
-`a`/`abort`), `judge_model`, `judge_prompt`, and `db`.
+Supported `config.toml` keys: `model`, `prompt`, `split_prompt`, `default_action` (`y`/`yes`,
+`e`/`edit`, `n`/`no`, `a`/`abort`), `judge_model`, `judge_prompt`, and `db`.
 Environment variables: `GCLLM_CONFIG`, `GCLLM_MODEL`, `GCLLM_DEFAULT_ACTION`, `GCLLM_JUDGE`, and
 `GCLLM_DB`.
 

@@ -25,13 +25,16 @@ STARTER_TOML = f"""\
 # Uncomment any line to override its default.
 # model = "{runner.DEFAULT_MODEL}"
 # prompt = "commit"
+# split_prompt = "split"
 # default_action = "{DEFAULT_ACTION}"  # y/yes, e/edit, n/no, a/abort
 # judge_model = "{runner.DEFAULT_JUDGE_MODEL}"
 # judge_prompt = "judge"
 # db = "~/.local/share/gcllm/gcllm.db"
 """
 
-VALID_KEYS = frozenset({"model", "prompt", "default_action", "judge_model", "judge_prompt", "db"})
+VALID_KEYS = frozenset(
+    {"model", "prompt", "split_prompt", "default_action", "judge_model", "judge_prompt", "db"}
+)
 
 
 class ConfigError(Exception):
@@ -48,6 +51,7 @@ class Setting:
 class Config:
     model: Setting
     prompt: Setting
+    split_prompt: Setting
     default_action: Setting
     judge_model: Setting
     judge_prompt: Setting
@@ -114,6 +118,7 @@ def load(path: Path | None = None) -> Config:
     return Config(
         model=_resolve("model", runner.DEFAULT_MODEL, file_data, "GCLLM_MODEL"),
         prompt=_resolve("prompt", "commit", file_data, None),
+        split_prompt=_resolve("split_prompt", "split", file_data, None),
         default_action=Setting(normalize_action(action.value), action.source),
         judge_model=_resolve("judge_model", runner.DEFAULT_JUDGE_MODEL, file_data, "GCLLM_JUDGE"),
         judge_prompt=_resolve("judge_prompt", "judge", file_data, None),

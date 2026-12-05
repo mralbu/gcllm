@@ -11,6 +11,7 @@ from click.shell_completion import get_completion_class
 from . import config as config_mod
 from . import db as db_mod
 from . import evals, git, runner
+from . import split as split_mod
 
 COMPLETE_VAR = "_GCLLM_COMPLETE"
 SHELLS = ("bash", "zsh", "fish")
@@ -136,6 +137,57 @@ def cli(
             prompt=prompt,
             gen=gen,
         )
+
+
+def _echo_split_plan(plan: split_mod.SplitPlan) -> None:
+    count = len(plan.commits)
+    noun = "commit" if count == 1 else "commits"
+    click.echo(f"\nProposed split ({count} {noun}, {plan.latency_ms} ms):\n")
+    for idx, item in enumerate(plan.commits, start=1):
+        click.echo(f"{idx}. {item.message}")
+        for path in item.files:
+            click.echo(f"   - {path}")
+        if item.rationale:
+            click.echo(f"   Why: {item.rationale}")
+        click.echo()
+    for warning in plan.warnings:
+        click.echo(f"Warning: {warning}", err=True)
+
+
+@cli.command("split")
+@click.option("-m", "--model", help="Model name for `llm` (or $GCLLM_MODEL / config.toml).")
+@click.option("-p", "--prompt", "prompt_name", help="Split prompt name or .md path.")
+@click.option("--dry-run", is_flag=True, help="Print the proposed split plan without committing.")
+@click.option("-y", "--yes", is_flag=True, help="Create commits without confirmation prompt.")
+def split_cmd(model: str | None, prompt_name: str | None, dry_run: bool, yes: bool) -> None:
+    """Group working-tree changes into sensible atomic commits with `llm`."""
+    cfg = _load_config()
+    try:
+        chosen_model = model or cfg.model.value
+        prompt = runner.load_prompt(prompt_name or cfg.split_prompt.value)
+        root = git.repo_root(Path.cwd())
+        changes = git.working_tree_changes(root)
+        plan = split_mod.plan_split(changes, chosen_model, prompt)
+    except (git.GitError, runner.RunnerError, split_mod.SplitError) as err:
+        click.echo(f"gcllm: {err}", err=True)
+        sys.exit(1)
+
+    _echo_split_plan(plan)
+    if dry_run:
+        return
+    if not yes and not click.confirm(f"Create {len(plan.commits)} commit(s)?", default=False):
+        click.echo("Aborted.")
+        return
+
+    try:
+        outcomes = split_mod.execute_plan(root, plan, changes)
+    except git.GitError as err:
+        click.echo(f"gcllm: {err}", err=True)
+        sys.exit(1)
+
+    for outcome in outcomes:
+        short_sha = (outcome.sha or "")[:7]
+        click.echo(f"Created {short_sha} {outcome.message}")
 
 
 @cli.group("evals")
@@ -479,6 +531,7 @@ def config_show_cmd() -> None:
     rows = (
         ("model", cfg.model),
         ("prompt", cfg.prompt),
+        ("split_prompt", cfg.split_prompt),
         ("default_action", cfg.default_action),
         ("judge_model", cfg.judge_model),
         ("judge_prompt", cfg.judge_prompt),
@@ -503,7 +556,7 @@ def config_edit_cmd() -> None:
 @config_group.command("prompt")
 @click.argument("name", required=False)
 def config_prompt_cmd(name: str | None) -> None:
-    """Print the active commit prompt, or a named prompt (`commit`, `judge`, or a file path)."""
+    """Print the active commit prompt, or a named prompt (`commit`, `judge`, `split`, or a path)."""
     target = name if name is not None else _load_config().prompt.value
     try:
         spec = runner.load_prompt(target)

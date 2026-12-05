@@ -31,6 +31,7 @@ def test_config_precedence_env_over_file_over_default(
     assert loaded.prompt == config.Setting("custom.md", "config")
     assert loaded.judge_model == config.Setting("from-env", "env")
     assert loaded.judge_prompt == config.Setting("judge", "default")
+    assert loaded.split_prompt == config.Setting("split", "default")
 
 
 def test_config_validation_rejects_bad_toml_and_unknown_keys(tmp_path: Path) -> None:
@@ -52,6 +53,7 @@ def test_ensure_file_creates_valid_starter(tmp_path: Path) -> None:
     assert config.read_file(created) == {}
     text = created.read_text(encoding="utf-8")
     assert '# prompt = "commit"' in text
+    assert '# split_prompt = "split"' in text
     assert '# default_action = "n"' in text
     assert '# judge_model = "gemini/gemini-flash-latest"' in text
     assert '# judge_prompt = "judge"' in text

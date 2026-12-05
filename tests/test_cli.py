@@ -100,6 +100,10 @@ def test_config_path_show_and_edit(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert res.exit_code == 0, res.output
     assert "accurate:" in res.output
 
+    res = cli_runner.invoke(cli.cli, ["config", "prompt", "split"])
+    assert res.exit_code == 0, res.output
+    assert "atomic git commits" in res.output
+
 
 @pytest.mark.parametrize("user_input", ["\n", "n\n", "a\n"])
 def test_live_commit_abort_and_default_no(
@@ -304,3 +308,57 @@ def test_evals_db_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     )
     assert res.exit_code == 0, res.output
     assert "1 commit(s), 1 run(s), and 0 grade(s)" in res.output
+
+
+def test_split_command_dry_run_abort_and_execute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo_with_commit(tmp_path / "repo")
+    (repo / "feature.py").write_text("val = 42\n", encoding="utf-8")
+    (repo / "README.md").write_text("# Demo\n", encoding="utf-8")
+    before = git.head_sha(repo)
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GCLLM_CONFIG", str(tmp_path / "missing.toml"))
+    monkeypatch.setattr(
+        runner,
+        "generate_json",
+        lambda *_, **__: (
+            {
+                "commits": [
+                    {
+                        "message": "feat: add feature module",
+                        "files": ["feature.py"],
+                        "rationale": "Adds core module.",
+                    },
+                    {
+                        "message": "docs: add readme",
+                        "files": ["README.md"],
+                        "rationale": "Documents repository.",
+                    },
+                ]
+            },
+            140,
+        ),
+    )
+
+    cli_runner = CliRunner()
+    res = cli_runner.invoke(cli.cli, ["split", "--dry-run"])
+    assert res.exit_code == 0, res.output
+    assert "Proposed split (2 commits" in res.output
+    assert "feat: add feature module" in res.output
+    assert git.head_sha(repo) == before
+
+    # Default confirmation is no.
+    res = cli_runner.invoke(cli.cli, ["split"], input="\n")
+    assert res.exit_code == 0, res.output
+    assert "Aborted." in res.output
+    assert git.head_sha(repo) == before
+
+    # Confirming creates both commits.
+    res = cli_runner.invoke(cli.cli, ["split"], input="y\n")
+    assert res.exit_code == 0, res.output
+    assert "Created " in res.output
+    assert git.head_sha(repo) != before
+    with pytest.raises(git.GitError, match="working tree is clean"):
+        git.working_tree_changes(repo)

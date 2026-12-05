@@ -35,7 +35,7 @@ class Generation:
 
 
 def load_prompt(name_or_path: str) -> PromptSpec:
-    """Load a built-in prompt (`commit`, `judge`) or a Markdown/text file path."""
+    """Load a built-in prompt (`commit`, `judge`, `split`) or a Markdown/text file path."""
     builtin = files("gcllm").joinpath("prompts", f"{name_or_path}.md")
     if builtin.is_file():
         text = builtin.read_text(encoding="utf-8").strip()
@@ -135,9 +135,9 @@ def _parse_json_object(raw: str) -> dict[str, Any]:
         extracted = _extract_first_json_object(cleaned)
         if extracted is not None:
             return extracted
-        raise RunnerError(f"judge did not return valid JSON: {err}") from err
+        raise RunnerError(f"model did not return valid JSON: {err}") from err
     if not isinstance(parsed, dict):
-        raise RunnerError("judge JSON was not an object")
+        raise RunnerError("model JSON was not an object")
     return parsed
 
 

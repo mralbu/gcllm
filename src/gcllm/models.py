@@ -21,6 +21,7 @@ class ModelSpec:
     url: str
     sha256: str
     size: int  # bytes
+    prompt: str = "commit-v2"  # the prompt version that suits it (see the README's benchmark)
 
     @property
     def filename(self) -> str:
@@ -35,6 +36,9 @@ CATALOG = {
             "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf",
             "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
             639_446_688,
+            # The smallest model does better with examples of first words, which larger
+            # models repeat ("Add Fix ...").
+            prompt="commit-v1",
         ),
         ModelSpec(
             "qwen3-1.7b",
@@ -63,6 +67,11 @@ def resolve(model: str) -> Path | ModelSpec:
         return path
     known = ", ".join(sorted(CATALOG))
     raise ModelError(f"unknown model {model!r}: use one of {known}, or the path of a .gguf file")
+
+
+def default_prompt(model: str) -> str:
+    """The prompt version to use with `model` when the settings name none."""
+    return CATALOG[model].prompt if model in CATALOG else ModelSpec.prompt
 
 
 def local_path(model: str) -> Path:

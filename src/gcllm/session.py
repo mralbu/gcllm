@@ -63,8 +63,8 @@ def generate(
     # Thinking takes many times longer than reading, so the time limit only applies without it.
     budget = None if options.reasoning else backend.prompt_budget(gen.max_seconds)
     for attempt in range(MAX_ATTEMPTS):
-        limits = prompt.Limits(n_ctx, budget)
-        built = prompt.build(change, limits, subjects, options.reasoning, gen.prompt)
+        limits = prompt.Limits.within(n_ctx, budget)
+        built = prompt.build(change, limits, subjects, options.reasoning, gen.prompt_name)
         request = Request(
             system=built.system,
             user=built.user,

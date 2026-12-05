@@ -209,8 +209,15 @@ def test_set_value_refuses_what_would_not_load(key: str, value: str, problem: st
         config.set_value("", key, value)
 
 
-def test_the_default_prompt_exists() -> None:
-    assert config.GenerationConfig().prompt in prompt.versions()
+def test_the_prompt_follows_the_model_unless_one_is_set() -> None:
+    assert config.GenerationConfig().prompt_name == "commit-v1"
+    assert config.GenerationConfig(model="qwen3-1.7b").prompt_name == "commit-v2"
+    assert config.GenerationConfig(model="/some/other.gguf").prompt_name == "commit-v2"
+    assert config.GenerationConfig(model="qwen3-1.7b", prompt="commit-v1").prompt_name == (
+        "commit-v1"
+    )
+    for spec in models.CATALOG.values():
+        assert spec.prompt in prompt.versions()
 
 
 def test_a_remote_backend_has_no_time_budget(api: str) -> None:

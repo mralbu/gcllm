@@ -145,6 +145,7 @@ def test_config_show_and_stop_without_a_model() -> None:
     assert "not created: these are the defaults" in shown
     assert "not downloaded: `gcllm models pull qwen3-0.6b`" in shown
     assert "# budget:  2 s allows a prompt of " in shown
+    assert "# prompt:  commit-v1 (the one that suits this model)" in shown
     assert config_module.parse(shown) == config_module.Config()  # the output is a valid file
     assert invoke("stop") == "The server was not running.\n"
 

@@ -162,6 +162,8 @@ def _state(config: Config) -> list[str]:
     gen = config.generation
     made = "" if paths.config_file().exists() else " (not created: these are the defaults)"
     lines = [f"config:  {paths.config_file()}{made}", f"data:    {paths.data_dir()}"]
+    chosen = "" if gen.prompt else " (the one that suits this model)"
+    lines.append(f"prompt:  {gen.prompt_name}{chosen}")
     if gen.backend != "local":
         return [*lines, f"model:   {gen.model} at {gen.base_url}"]
     path = models.local_path(gen.model)
@@ -253,7 +255,8 @@ def models_list() -> None:
         config = config_module.load()
     for name, spec in models.CATALOG.items():
         state = "downloaded" if models.is_downloaded(name) else "not downloaded"
-        click.echo(f"{name:<12} {spec.size / 1e6:>5.0f} MB  {state:<15} {_roles(config, name)}")
+        line = f"{name:<12} {spec.size / 1e6:>5.0f} MB  {state:<15} {_roles(config, name)}"
+        click.echo(line.rstrip())
 
 
 @models_group.command(name="pull")

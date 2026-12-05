@@ -9,7 +9,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 
 from . import prompt
-from .backends import Backend, BackendError, Request, Result
+from .backends import Backend, BackendError, Budget, Request, Result
 from .config import GenerationConfig
 from .logs import full_prompt, reference, sessions
 from .store import Turn, new_id, now
@@ -35,7 +35,7 @@ class Generated:
 
 def variant(backend: Backend, settings: GenerationConfig) -> Variant:
     limited = backend.prompt_budget(settings.max_seconds, cold=False) is not None
-    version, _ = prompt.load(settings.prompt)
+    version, _ = prompt.load(settings.prompt_name)
     return Variant(backend.model, version, settings.max_seconds if limited else 0.0)
 
 
@@ -89,13 +89,14 @@ def _generate(
 
 
 def _candidate(
-    backend: Backend, settings: GenerationConfig, ref: Turn, made: Variant, budget: int | None
+    backend: Backend, settings: GenerationConfig, ref: Turn, made: Variant, budget: Budget | None
 ) -> Turn:
-    _, system = prompt.load(settings.prompt)
+    _, system = prompt.load(settings.prompt_name)
     # The change is shown as fully as it was logged, less what the time limit takes away
     # and what this model cannot hold.
     whole = full_prompt(ref)
-    result, user = _generate(backend, settings, system, prompt.refit(whole, system, budget))
+    limits = prompt.Limits.within(1 << 30, budget)
+    result, user = _generate(backend, settings, system, prompt.refit(whole, system, limits))
     reply = prompt.parse(result.text)
     if not reply.message:
         raise BackendError("the model returned no commit message")
@@ -118,7 +119,7 @@ def _candidate(
         params={
             "model_id": made.model,
             "max_seconds": made.max_seconds,
-            "max_prompt_tokens": budget,
+            "max_prompt_tokens": budget and budget.tokens,
             "max_tokens": settings.max_tokens,
             "temperature": settings.temperature,
             "top_k": settings.top_k,

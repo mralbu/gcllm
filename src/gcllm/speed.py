@@ -8,9 +8,10 @@ from . import paths
 from .backends import Backend, BackendError, Request, Result
 
 OVERHEAD_S = 0.2  # starting gcllm, asking git for the diff, the round trip to the server
-REPLY_TOKENS = 24  # a subject line, with the model's empty reasoning block
+REPLY_TOKENS = 16  # a subject line, with the model's empty reasoning block
 MIN_PROMPT_TOKENS = 200  # below this a model cannot see enough of a change to describe it
 MIN_SAMPLE_TOKENS = 64  # shorter measurements are mostly noise
+MIN_REPLY_SAMPLE = 8
 WEIGHT = 0.5  # of a new measurement against what was known
 SAMPLE_LINES = 24  # of the made-up diff used to measure a model: about 400 tokens
 
@@ -62,7 +63,7 @@ def updated(
     prompt_tps, gen_tps, start = speed.prompt_tps, speed.gen_tps, speed.start_s
     if result.prompt_evaluated >= MIN_SAMPLE_TOKENS and result.prompt_ms > 0:
         prompt_tps = blend(prompt_tps, result.prompt_evaluated / (result.prompt_ms / 1000))
-    if result.completion_tokens >= REPLY_TOKENS // 3 and result.completion_ms > 0:
+    if result.completion_tokens >= MIN_REPLY_SAMPLE and result.completion_ms > 0:
         gen_tps = blend(gen_tps, result.completion_tokens / (result.completion_ms / 1000))
     if start_s is not None and start_s > 0:
         start = blend(start, start_s)
@@ -88,7 +89,7 @@ def calibrate(backend: Backend) -> None:
         f"+    total_{i} = compute(values[{i}], scale={i})" for i in range(SAMPLE_LINES)
     )
     user = f"Diff:\n{lines}\n\nWrite the commit message for this change. /no_think"
-    request = Request("You write git commit messages.", user, max_tokens=REPLY_TOKENS, seed=0)
+    request = Request("You write git commit messages.", user, max_tokens=24, seed=0)
     try:
         backend.generate(request)  # the local backend records what it measures
     except BackendError:

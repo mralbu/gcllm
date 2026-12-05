@@ -11,7 +11,7 @@ from typing import Any
 
 from .. import daemon, models, paths, speed
 from ..config import ServerConfig
-from . import BackendError, Request, Result
+from . import BackendError, Budget, Request, Result
 
 
 def call(path: Path, request: dict[str, Any], timeout: float) -> dict[str, Any]:
@@ -42,10 +42,11 @@ class LocalBackend:
     def socket_path(self) -> Path:
         return daemon.socket_path(self.model_path(), self.server.n_ctx)
 
-    def prompt_budget(self, max_seconds: float, cold: bool | None = None) -> int | None:
+    def prompt_budget(self, max_seconds: float, cold: bool | None = None) -> Budget | None:
         if cold is None:
             cold = not daemon.is_alive(self.socket_path())
-        return speed.prompt_tokens(max_seconds, speed.load(self.model), cold)
+        tokens = speed.prompt_tokens(max_seconds, speed.load(self.model), cold)
+        return None if tokens is None else Budget(tokens, warm=not cold)
 
     def status(self) -> dict[str, Any] | None:
         """The running server's answer to a ping, or None if it is not running."""

@@ -39,14 +39,23 @@ class Result:
     completion_ms: int = 0
 
 
+@dataclass(frozen=True)
+class Budget:
+    """How long a prompt may be for the reply to come in time."""
+
+    tokens: int  # prompt tokens the model can read in the time allowed
+    # The model is loaded and has read the system prompt before: it does not read it again.
+    warm: bool = False
+
+
 class Backend(Protocol):
     name: str
     model: str
 
     def generate(self, request: Request) -> Result: ...
 
-    def prompt_budget(self, max_seconds: float, cold: bool | None = None) -> int | None:
-        """The prompt tokens that fit a reply within `max_seconds`; None when unknown or unlimited.
+    def prompt_budget(self, max_seconds: float, cold: bool | None = None) -> Budget | None:
+        """The prompt that fits a reply within `max_seconds`; None when unknown or unlimited.
 
         `cold` says whether the model must be loaded first (None: as it is right now).
         """

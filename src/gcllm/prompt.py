@@ -2,10 +2,11 @@
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 
+from .backends import Budget
 from .gitops import Change, FileChange
 
 DEFAULT_VERSION = "commit-v1"
@@ -184,6 +185,17 @@ class Limits:
 
     n_ctx: int = 2048  # the model's context window, in tokens
     max_prompt_tokens: int | None = None  # what the model can read in the time allowed
+    system_cached: bool = False  # the model has read the system prompt before: it costs no time
+
+    @classmethod
+    def within(cls, n_ctx: int, budget: Budget | None) -> "Limits":
+        """The limits a context window and a backend's time budget (if any) set."""
+        return cls(n_ctx) if budget is None else cls(n_ctx, budget.tokens, budget.warm)
+
+    def room(self, system: str) -> int:
+        """Tokens the list of files and the diff may take together."""
+        charged = 0 if self.system_cached else len(system)
+        return capacity(self.n_ctx, charged, self.max_prompt_tokens)
 
 
 def build(
@@ -195,7 +207,7 @@ def build(
 ) -> Prompt:
     """The prompt for a change, sized to the context window and to the time allowed."""
     version, system = load(version)
-    tokens = capacity(limits.n_ctx, len(system), limits.max_prompt_tokens)
+    tokens = limits.room(system)
     # The list of files may take a third of the room: the diff says more.
     listed = cut_list([_describe(f) for f in change.files], tokens // 3)
     diff, truncated = compact(change.diff, diff_budget(tokens, listed))
@@ -220,13 +232,13 @@ def _parts(user: str) -> tuple[str, list[str], str, str] | None:
     )
 
 
-def refit(user: str, system: str, max_prompt_tokens: int | None) -> str:
-    """A logged user prompt cut to what a time limit allows (None: unchanged)."""
+def refit(user: str, system: str, limits: Limits) -> str:
+    """A logged user prompt cut to what a time limit allows (unchanged without one)."""
     parts = _parts(user)
-    if parts is None or max_prompt_tokens is None:
+    if parts is None or limits.max_prompt_tokens is None:
         return user
     intro, listed, diff, tail = parts
-    tokens = capacity(1 << 30, len(system), max_prompt_tokens)
+    tokens = replace(limits, n_ctx=1 << 30).room(system)  # it was cut to a context before
     listed = cut_list(listed, tokens // 3)
     diff = compact(diff, diff_budget(tokens, listed))[0]
     return intro + "\n".join(listed) + DIFF_START + diff + tail

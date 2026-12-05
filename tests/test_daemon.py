@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from gcllm import daemon, speed
-from gcllm.backends import BackendError, Request
+from gcllm.backends import BackendError, Budget, Request
 from gcllm.backends.local import LocalBackend, call
 from gcllm.config import ServerConfig
 from gcllm.speed import Speed
@@ -72,13 +72,16 @@ def test_ping_and_generate(server: Path, model: Path) -> None:
 def test_the_backend_learns_its_speed_and_budgets_from_it(server: Path, model: Path) -> None:
     local = backend(model)
     before = local.prompt_budget(2.0)
-    assert before == speed.prompt_tokens(2.0, Speed())
+    assert before == Budget(speed.prompt_tokens(2.0, Speed()) or 0, warm=True)
     assert local.prompt_budget(0) is None
     local.generate(Request("system", "hello", max_tokens=8))
     known = speed.load(str(model))
     assert (known.prompt_tps, known.gen_tps) == (800, 80)  # as the engine reported them
     assert known.start_s == Speed().start_s  # the server was already running
-    assert local.prompt_budget(2.0) > before  # ty: ignore[unsupported-operator]
+    after = local.prompt_budget(2.0)
+    assert before is not None
+    assert after is not None
+    assert after.tokens > before.tokens
     # A reply held to a JSON schema (the judge's) is written at another speed: not learned from.
     local.generate(Request("system", "hello", max_tokens=8, json_schema={"type": "object"}))
     assert speed.load(str(model)) == known
@@ -86,8 +89,12 @@ def test_the_backend_learns_its_speed_and_budgets_from_it(server: Path, model: P
 
 def test_the_budget_allows_for_a_start_when_the_server_is_not_running(model: Path) -> None:
     local = backend(model)
-    assert local.prompt_budget(60.0) < local.prompt_budget(60.0, cold=False)  # ty: ignore[unsupported-operator]
-    assert local.prompt_budget(60.0) == local.prompt_budget(60.0, cold=True)
+    stopped, running = local.prompt_budget(60.0), local.prompt_budget(60.0, cold=False)
+    assert stopped is not None
+    assert running is not None
+    assert (stopped.warm, running.warm) == (False, True)
+    assert stopped.tokens < running.tokens
+    assert stopped == local.prompt_budget(60.0, cold=True)
 
 
 def test_a_prompt_that_does_not_fit_is_reported_as_such(server: Path, model: Path) -> None:

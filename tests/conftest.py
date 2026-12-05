@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from gcllm.backends import BackendError, Request, Result
+from gcllm.backends import BackendError, Budget, Request, Result
 
 
 @pytest.fixture(autouse=True)
@@ -54,8 +54,8 @@ class FakeBackend:
         self.requests: list[Request] = []
         self.budget = budget
 
-    def prompt_budget(self, max_seconds: float, cold: bool | None = None) -> int | None:
-        return self.budget if max_seconds > 0 else None
+    def prompt_budget(self, max_seconds: float, cold: bool | None = None) -> Budget | None:
+        return Budget(self.budget) if self.budget and max_seconds > 0 else None
 
     def generate(self, request: Request) -> Result:
         self.requests.append(request)

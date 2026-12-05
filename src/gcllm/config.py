@@ -7,7 +7,7 @@ from typing import Any
 
 import tomli_w
 
-from . import paths
+from . import models, paths
 
 DEFAULT_MODEL = "qwen3-0.6b"
 
@@ -29,12 +29,19 @@ class GenerationConfig:
     top_p: float = 0.9
     max_tokens: int = 64
     reasoning_max_tokens: int = 768
-    prompt: str = "commit-v1"  # a file under gcllm/prompts/
+    # A prompt version (`gcllm.prompt.versions()`) or the path of a .md file. Empty: the one
+    # that suits the model.
+    prompt: str = ""
     # Seconds a message may take. The diff shown to the model is cut to what this machine
     # reads in that time (the speed is measured as you use it). 0: no limit.
     max_seconds: float = 2.0
     # Recent commit subjects shown as style examples. Off by default: small models copy them.
     style_examples: int = 0
+
+    @property
+    def prompt_name(self) -> str:
+        """The prompt to use: the configured one, or the model's own."""
+        return self.prompt or models.default_prompt(self.model)
 
 
 @dataclass(frozen=True)

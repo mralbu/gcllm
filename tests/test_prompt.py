@@ -136,7 +136,7 @@ def test_a_long_list_of_files_is_cut_to_a_share_of_the_prompt() -> None:
     fits = prompt.build(many_files(200), prompt.Limits(2048), [])
     assert len(fits.user) < (2048 - prompt.RESERVED_TOKENS) * prompt.LIST_CHARS_PER_TOKEN
     # A logged prompt is cut for a time limit in the same way.
-    again = prompt.refit(fits.user, fits.system, 450)
+    again = prompt.refit(fits.user, fits.system, prompt.Limits(2048, 450))
     assert again == timed.user
 
 
@@ -229,16 +229,20 @@ def test_refit_cuts_a_logged_prompt_like_build_does() -> None:
     logged = prompt.build(
         change(diff_for("a.py", 300) + diff_for("b.py", 300)), prompt.Limits(), []
     )
-    cut = prompt.refit(logged.user, logged.system, 400)
+    cut = prompt.refit(logged.user, logged.system, prompt.Limits(2048, 400))
     assert len(cut) < len(logged.user) / 3
     assert cut.startswith("Files changed:\n- a.py (+3 -1)")
     assert cut.endswith("Write the commit message for this change. /no_think")
     assert "+line 0 of a.py" in cut
     assert "+line 0 of b.py" not in cut  # room for one file only
     assert "[the diff of 1 more file is not shown]" in cut
-    assert prompt.refit(logged.user, logged.system, None) == logged.user
-    assert prompt.refit(logged.user, logged.system, 100_000) == logged.user
-    assert prompt.refit("not a logged prompt", logged.system, 400) == "not a logged prompt"
+    assert prompt.refit(logged.user, logged.system, prompt.Limits()) == logged.user
+    assert prompt.refit(logged.user, logged.system, prompt.Limits(2048, 100_000)) == logged.user
+    limits = prompt.Limits(2048, 400)
+    assert prompt.refit("not a logged prompt", logged.system, limits) == "not a logged prompt"
+    # A model that has read the system prompt before has that much more time for the change.
+    warm = prompt.refit(logged.user, logged.system, prompt.Limits(2048, 400, system_cached=True))
+    assert len(cut) < len(warm) < len(logged.user)
 
 
 def test_shorten_halves_the_diff_and_keeps_the_request() -> None:

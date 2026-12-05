@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
-from .gitops import EMPTY_TREE, Change, pre_image
+from .gitops import EMPTY_TREE, Change, file_mode, pre_image
 
 SCHEMA = 1
 OUTCOMES = ("accepted", "edited", "regenerated", "declined", "dry_run", "error", "human")
@@ -119,11 +119,12 @@ class Store:
         manifest: dict[str, Any] = {"base": change.base, "repo_id": change.repo_id, "files": []}
         for item in change.files:
             source = item.old_path or item.path
-            content = None if item.status == "A" else pre_image(repo, change.base, source)
+            mode = None if item.status == "A" else file_mode(repo, change.base, source)
+            content = None if mode is None else pre_image(repo, change.base, source)
             if content is not None:
                 members[f"pre/{source}"] = content
             manifest["files"].append(
-                {"path": item.path, "status": item.status, "old_path": item.old_path}
+                {"path": item.path, "status": item.status, "old_path": item.old_path, "mode": mode}
             )
         members["manifest.json"] = json.dumps(manifest, indent=2).encode()
         if sum(len(data) for data in members.values()) > limit:

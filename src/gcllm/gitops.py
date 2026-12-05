@@ -153,6 +153,14 @@ def pre_image(repo: Path, base: str, path: str) -> bytes | None:
         return None
 
 
+def file_mode(repo: Path, base: str, path: str) -> str | None:
+    """The git mode of `path` at `base`: 100644, 100755, 120000 (link) or 160000 (submodule)."""
+    if base == EMPTY_TREE:
+        return None
+    out = git(repo, "ls-tree", base, "--", path, check=False).split()
+    return out[0] if out else None
+
+
 def recent_subjects(repo: Path, count: int, before: str = "HEAD") -> list[str]:
     """Subject lines of the latest commits reachable from `before`, newest first."""
     if count <= 0:

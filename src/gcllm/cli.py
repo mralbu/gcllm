@@ -1,7 +1,8 @@
 """Command-line interface."""
 
+import json
 import sys
-from dataclasses import replace
+from dataclasses import asdict, replace
 from importlib.resources import files
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import click
 from click.shell_completion import get_completion_class
 
 from . import config as config_module
-from . import daemon, gitops, models, paths, session
+from . import daemon, gitops, importer, logs, models, paths, session
 from .backends import Backend, BackendError, create
 from .backends.local import LocalBackend
 from .config import Config, ConfigError
@@ -19,7 +20,7 @@ APP_NAME = "gcllm"
 COMPLETE_VAR = f"_{APP_NAME.replace('-', '_').upper()}_COMPLETE"
 SHELLS = ["bash", "zsh", "fish"]
 SKILLS_DIR = Path.home() / ".claude" / "skills"
-ERRORS = (gitops.GitError, BackendError, models.ModelError, ConfigError)
+ERRORS = (gitops.GitError, BackendError, models.ModelError, ConfigError, LookupError)
 CHOICES = {"y": "accept", "e": "edit", "r": "regenerate", "n": "decline"}
 
 
@@ -211,6 +212,74 @@ def info_command() -> None:
         click.echo(f"log:      {daemon.log_path()}")
     except ERRORS as err:
         raise click.ClickException(str(err)) from err
+
+
+@cli.command(name="import")
+@click.argument("repo", type=click.Path(exists=True, file_okay=False, path_type=Path), default=".")
+@click.option("--author", help="Only commits by this author (default: your git user.email).")
+@click.option("--all-authors", is_flag=True, help="Import commits by every author.")
+@click.option("-n", "--limit", default=200, show_default=True, help="Newest N commits.")
+@click.option("--since", help="Only commits after this date (as git log --since).")
+def import_command(
+    repo: Path, author: str | None, all_authors: bool, limit: int, since: str | None
+) -> None:
+    """Record REPO's existing commits as turns, with the messages people wrote."""
+    try:
+        root = gitops.repo_root(repo)
+        who = None if all_authors else author or gitops.user_email(root)
+        options = importer.ImportOptions(author=who, limit=limit, since=since)
+        report = importer.import_history(root, Store(), config_module.load(), options)
+    except ERRORS as err:
+        raise click.ClickException(str(err)) from err
+    info(f"Commits by {who or 'every author'} in {root.name}:")
+    click.echo(
+        f"imported {report.imported}, already known {report.already_known}, "
+        f"too large {report.too_large}, empty {report.empty}"
+    )
+
+
+@cli.group(name="logs")
+def logs_group() -> None:
+    """Inspect the recorded turns."""
+
+
+@logs_group.command(name="list")
+@click.option("-n", "--limit", default=20, show_default=True, help="Newest N turns.")
+@click.option("--source", type=click.Choice(["gcllm", "history"]), help="Only this source.")
+@click.option("--outcome", help="Only this outcome (accepted, edited, declined, human, ...).")
+def logs_list(limit: int, source: str | None, outcome: str | None) -> None:
+    """List the newest turns, oldest first."""
+    for turn in logs.select(Store().turns(), source, outcome)[-limit:]:
+        click.echo(logs.line(turn))
+
+
+@logs_group.command(name="show")
+@click.argument("turn_id")
+def logs_show(turn_id: str) -> None:
+    """Print one turn as JSON (TURN_ID may be a prefix)."""
+    try:
+        turn = logs.find(Store().turns(), turn_id)
+    except ERRORS as err:
+        raise click.ClickException(str(err)) from err
+    click.echo(json.dumps(asdict(turn), indent=2, ensure_ascii=False))
+
+
+@logs_group.command(name="stats")
+def logs_stats() -> None:
+    """Print counts, acceptance and edit rates, and latency."""
+    store = Store()
+    summary = logs.stats(store.turns(), {label["turn_id"] for label in store.labels()})
+
+    def rate(value: float | None) -> str:
+        return "n/a" if value is None else f"{value:.0%}"
+
+    click.echo(f"turns:           {summary.turns} ({summary.labelled} labelled)")
+    click.echo(f"by source:       {summary.by_source}")
+    click.echo(f"by outcome:      {summary.by_outcome}")
+    click.echo(f"accepted as is:  {rate(summary.acceptance_rate)}")
+    click.echo(f"edited:          {rate(summary.edit_rate)}")
+    click.echo(f"median latency:  {summary.median_latency_ms} ms")
+    click.echo(f"truncated diffs: {summary.truncated}")
 
 
 @cli.command()

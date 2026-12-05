@@ -43,18 +43,25 @@ should work, Windows does not: the model server listens on a Unix socket).
 
 gcllm is meant for machines without a GPU. Measured on a 4-core x86 virtual machine, CPU only:
 
-| | Model | On disk | Memory while loaded | Time |
-|---|---|---|---|---|
-| Commit messages | Qwen3 0.6B (Q8) | 0.64 GB | about 1.0 GB | 1.7 s for the first message, 0.5 s for the next ones |
-| Judge | Qwen3 4B (Q4_K_M) | 2.5 GB | about 3.2 GB | 25 to 50 s per message |
+| | Model | On disk | Own memory | Resident | Time |
+|---|---|---|---|---|---|
+| Commit messages | Qwen3 0.6B (Q8) | 0.64 GB | 1.0 GB | 1.65 GB | 1.7 s for the first message, 0.5 s for the next ones |
+| Judge | Qwen3 4B (Q4_K_M) | 2.5 GB | 3.3 GB | 5.7 GB | 20 to 75 s per message |
+
+"Own memory" is what the server allocates and the system cannot take back while it runs.
+"Resident" is what a process monitor shows: it adds the model file, which stays mapped after
+loading and which the system reclaims when it needs the memory. On a machine with 4 GB the
+commit-message model is comfortable and the judge is not: point `[judge]` at a smaller model
+(`qwen3-1.7b`, a weaker judge) or at another machine's OpenAI-compatible server.
 
 The model for commit messages stays loaded in a background server for five minutes after its
 last use (`idle_timeout`), then the memory is returned; `gcllm stop` returns it at once. The
 judge runs only during `gcllm judge`, which first stops the other server so that only one model
 is in memory, and stops its own when it is done.
 
-Long diffs are the slow case: a CPU reads about 250 tokens per second, so a diff that fills the
-default 2048-token context takes about 8 seconds. Diffs that do not fit are clipped, lock files
+Long diffs are the slow case: this CPU reads about 250 tokens per second with the small model,
+so a diff that fills the default 2048-token context takes about 8 seconds, and one that fills
+the judge's 4096 tokens takes the judge several minutes. Diffs that do not fit are clipped, lock files
 are summarized, and files that cannot get a useful share are only named.
 
 ## Usage
@@ -173,7 +180,7 @@ max_tokens = 96
 style_examples = 0           # recent subjects shown to the model; small models copy them
 
 [server]
-n_ctx = 2048                 # context in tokens; about 230 MB of memory per 2048
+n_ctx = 2048                 # context in tokens; about 230 MB of memory per 2048 (0.6B model)
 n_threads = 0                # 0: automatic (all of up to 4 logical CPUs, else half, at most 8)
 idle_timeout = 300           # seconds before the model server exits
 

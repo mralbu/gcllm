@@ -80,8 +80,8 @@ The tasks' judge defaults to a local model served on the Docker host (`openai/qw
 submodules, changes that may hold a credential, and changes too large to snapshot are left out;
 the command says how many and why.
 
-The judge is a larger local model (`qwen3-4b`, about 2.5 GB on disk and 3 GB of memory while it
-runs); `gcllm judge` stops the commit-message server first and stops its own server when done.
+The judge is a larger local model (`qwen3-4b`: 2.5 GB on disk, 3.3 GB of its own memory while it
+runs, 5.7 GB resident with the model file mapped); `gcllm judge` stops the commit-message server first and stops its own server when done.
 A rubric is a TOML file in Rewardkit's judge format (`[[criterion]]` with `description`, `type`
 `binary` or `likert`, optional `name`, `weight`, `negate`; `[scoring] aggregation`
 `weighted-mean` or `all-pass`).

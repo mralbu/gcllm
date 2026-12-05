@@ -68,7 +68,11 @@ def _clip(chunk: str, limit: int) -> tuple[str, bool]:
 
 
 def compact(diff: str, budget_chars: int) -> tuple[str, bool]:
-    """Fit a diff into `budget_chars`: lockfiles are summarized, long files are clipped."""
+    """Fit a diff into about `budget_chars`.
+
+    Lock files are summarized. When the rest is still too long, as many files as can get a
+    useful share are shown (clipped if needed) and the others are only named.
+    """
     chunks = []
     for chunk in split_files(diff):
         header = chunk.splitlines()[0]
@@ -79,13 +83,16 @@ def compact(diff: str, budget_chars: int) -> tuple[str, bool]:
             chunks.append(_strip_headers(chunk))
     if sum(len(c) for c in chunks) <= budget_chars:
         return "\n".join(chunks), False
-    # Give every file a fair share, then hand what short files leave over to the long ones.
-    share = max(budget_chars // max(len(chunks), 1), MIN_FILE_CHARS)
+    shown = max(budget_chars // MIN_FILE_CHARS, 1)
+    named = [f"{c.splitlines()[0]}\n[diff not shown]" for c in chunks[shown:]]
+    chunks = chunks[:shown]
+    # Give every shown file a fair share, then hand what short files leave over to the long ones.
+    share = budget_chars // len(chunks)
     spare = sum(share - len(c) for c in chunks if len(c) < share)
     long = sum(1 for c in chunks if len(c) >= share)
     limit = share + spare // max(long, 1)
-    clipped = [_clip(c, limit) for c in chunks]
-    return "\n".join(c for c, _ in clipped), True
+    clipped = [_clip(c, limit)[0] for c in chunks]
+    return "\n".join([*clipped, *named]), True
 
 
 def _describe(change: FileChange) -> str:

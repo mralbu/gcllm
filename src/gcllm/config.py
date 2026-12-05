@@ -43,14 +43,15 @@ class ServerConfig:
 
 @dataclass(frozen=True)
 class JudgeConfig:
-    """The LLM judge that labels logged turns."""
+    """The LLM judge that labels logged turns. It runs as a batch and is never kept loaded."""
 
     backend: str = "local"
-    model: str = "qwen3-4b"
+    model: str = "qwen3-4b"  # about 3 GB while judging; smaller models judge poorly
     base_url: str = "http://127.0.0.1:11434/v1"
     api_key_env: str = ""
-    samples: int = 3
+    samples: int = 1  # judge calls per message; the median is kept
     max_tokens: int = 512
+    n_ctx: int = 4096
 
 
 @dataclass(frozen=True)

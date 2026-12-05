@@ -11,6 +11,7 @@ from click.shell_completion import get_completion_class
 
 from . import config as config_module
 from . import daemon, gitops, importer, logs, models, paths, session
+from . import judge as judge_module
 from .backends import Backend, BackendError, create
 from .backends.local import LocalBackend
 from .config import Config, ConfigError
@@ -20,7 +21,14 @@ APP_NAME = "gcllm"
 COMPLETE_VAR = f"_{APP_NAME.replace('-', '_').upper()}_COMPLETE"
 SHELLS = ["bash", "zsh", "fish"]
 SKILLS_DIR = Path.home() / ".claude" / "skills"
-ERRORS = (gitops.GitError, BackendError, models.ModelError, ConfigError, LookupError)
+ERRORS = (
+    gitops.GitError,
+    BackendError,
+    models.ModelError,
+    ConfigError,
+    LookupError,
+    judge_module.RubricError,
+)
 CHOICES = {"y": "accept", "e": "edit", "r": "regenerate", "n": "decline"}
 
 
@@ -236,6 +244,77 @@ def import_command(
         f"imported {report.imported}, already known {report.already_known}, "
         f"too large {report.too_large}, empty {report.empty}"
     )
+
+
+def judge_backend(config: Config) -> Backend:
+    """The judge's backend. A local judge gets its own short-lived server."""
+    settings = config.judge
+    server = replace(config.server, n_ctx=settings.n_ctx, idle_timeout=60)
+    return create(settings.backend, settings.model, settings.base_url, settings.api_key_env, server)
+
+
+def stop_local(backend: Backend) -> None:
+    if isinstance(backend, LocalBackend):
+        backend.stop()
+
+
+@cli.command(name="judge")
+@click.option("-n", "--limit", type=int, help="Label at most N messages.")
+@click.option("--source", type=click.Choice(["gcllm", "history"]), help="Only this source.")
+@click.option(
+    "--rubric",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Rubric file in Rewardkit's judge format (default: the built-in commit rubric).",
+)
+@click.option("--backend", type=click.Choice(["local", "openai"]), help="Judge backend.")
+@click.option("--model", help="Judge model.")
+@click.option("--base-url", help="URL of an OpenAI-compatible server (openai backend).")
+@click.option("--samples", type=int, help="Judge calls per message (the median is kept).")
+def judge_command(
+    limit: int | None,
+    source: str | None,
+    rubric: Path | None,
+    backend: str | None,
+    model: str | None,
+    base_url: str | None,
+    samples: int | None,
+) -> None:
+    """Label logged turns with an LLM judge. Turns already labelled are skipped."""
+    try:
+        config = config_module.load()
+        given = {"backend": backend, "model": model, "base_url": base_url, "samples": samples}
+        settings = replace(config.judge, **{k: v for k, v in given.items() if v is not None})
+        config = replace(config, judge=settings)
+        loaded = judge_module.load_rubric(rubric)
+        store = Store()
+        judge = judge_backend(config)
+        turns = logs.select(store.turns(), source)
+        todo, skipped = judge_module.pending(turns, store.labels(), loaded, judge.model)
+        todo = todo[:limit] if limit is not None else todo
+        if not todo:
+            click.echo(f"labelled 0, failed 0, already labelled {skipped}")
+            return
+        if settings.backend == "local":
+            ensure_model(settings.model)
+            stop_local(generation_backend(config))  # one model in memory at a time
+        options = judge_module.Options(settings.samples, settings.max_tokens)
+        labelled = failed = 0
+        try:
+            for index, graded in enumerate(judge_module.run(judge, loaded, todo, options), 1):
+                where = f"[{index}/{len(todo)}] {graded.turn.turn_id[:8]}"
+                if graded.label is None:
+                    failed += 1
+                    info(f"{where} failed: {graded.error}")
+                    continue
+                store.append_label(graded.label)
+                labelled += 1
+                subject = dict(judge_module.targets(graded.turn))[graded.target].splitlines()[0]
+                info(f"{where} {graded.label['score']:.2f}  {subject}")
+        finally:
+            stop_local(judge)
+    except ERRORS as err:
+        raise click.ClickException(str(err)) from err
+    click.echo(f"labelled {labelled}, failed {failed}, already labelled {skipped}")
 
 
 @cli.group(name="logs")

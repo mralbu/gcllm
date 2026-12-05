@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 
@@ -133,3 +134,51 @@ def test_info_for_a_remote_backend() -> None:
     path.parent.mkdir(parents=True)
     path.write_text('[generation]\nbackend = "openai"\nmodel = "qwen3:4b"\n')
     assert "qwen3:4b at http://127.0.0.1:11434/v1" in invoke("info")
+
+
+ALL_YES = json.dumps(
+    {name: {"reason": "r", "answer": "yes"} for name in ("accurate", "main_change", "specific")}
+)
+
+
+@pytest.fixture
+def judged(staged: Path, monkeypatch: pytest.MonkeyPatch) -> FakeBackend:
+    """Two logged turns (one regenerated, one accepted) and a scripted judge."""
+    run(keys="r\ny\n")
+    backend = FakeBackend(ALL_YES)
+    monkeypatch.setattr(cli_module, "judge_backend", lambda config: backend)
+    return backend
+
+
+def test_judge_labels_each_turn_once(judged: FakeBackend) -> None:
+    code, out, err = run("judge")
+    assert (code, out) == (0, "labelled 2, failed 0, already labelled 0\n")
+    assert "1.00  Update app" in err
+    assert "1.00  Return two" in err
+    labels = list(Store().labels())
+    assert [label["score"] for label in labels] == [1.0, 1.0]
+    assert {label["turn_id"] for label in labels} == {t.turn_id for t in Store().turns()}
+    assert run("judge")[1] == "labelled 0, failed 0, already labelled 2\n"
+    assert len(judged.requests) == 2
+
+
+def test_judge_limit_and_source(judged: FakeBackend) -> None:
+    assert run("judge", "--source", "history")[1] == "labelled 0, failed 0, already labelled 0\n"
+    assert run("judge", "-n", "1")[1] == "labelled 1, failed 0, already labelled 0\n"
+    assert run("judge")[1] == "labelled 1, failed 0, already labelled 1\n"
+
+
+def test_judge_reports_failures_and_can_be_rerun(judged: FakeBackend) -> None:
+    judged.replies = ["no json", ALL_YES]
+    code, out, err = run("judge")
+    assert (code, out) == (0, "labelled 1, failed 1, already labelled 0\n")
+    assert "failed: the judge gave no valid answer" in err
+    assert run("judge")[1] == "labelled 1, failed 0, already labelled 1\n"
+
+
+def test_judge_with_a_broken_rubric_fails_cleanly(judged: FakeBackend, tmp_path: Path) -> None:
+    rubric = tmp_path / "empty.toml"
+    rubric.write_text("[judge]\n")
+    code, _, err = run("judge", "--rubric", str(rubric))
+    assert code == 1
+    assert "no [[criterion]]" in err

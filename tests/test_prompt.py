@@ -60,18 +60,26 @@ def test_compact_summarizes_lock_files() -> None:
     assert "+line 1 of a.py" in text
 
 
-@given(st.lists(st.integers(1, 400), min_size=1, max_size=6), st.integers(500, 6000))
-def test_compact_respects_the_budget_and_shows_every_file(sizes: list[int], budget: int) -> None:
+@given(st.lists(st.integers(1, 400), min_size=1, max_size=30), st.integers(500, 6000))
+def test_compact_respects_the_budget_and_names_every_file(sizes: list[int], budget: int) -> None:
     diff = "".join(diff_for(f"f{i}.py", n) for i, n in enumerate(sizes))
     text, truncated = prompt.compact(diff, budget)
     for i in range(len(sizes)):
         assert f"diff --git a/f{i}.py" in text
+    per_file_overhead = len("diff --git a/f99.py b/f99.py\n[... 400 more lines not shown]\n")
     if truncated:
-        marker = len("[... 400 more lines not shown]\n")
-        floor = len(sizes) * (prompt.MIN_FILE_CHARS + marker)
-        assert len(text) <= max(budget, floor) + len(sizes) * marker
+        assert len(text) <= budget + len(sizes) * per_file_overhead
     else:
-        assert "more lines not shown" not in text
+        assert "not shown" not in text
+
+
+def test_compact_names_the_files_it_cannot_show() -> None:
+    diff = "".join(diff_for(f"f{i}.py", 100) for i in range(20))
+    text, truncated = prompt.compact(diff, 1000)
+    assert truncated
+    assert "+line 0 of f0.py" in text
+    assert "+line 0 of f19.py" not in text
+    assert "diff --git a/f19.py b/f19.py\n[diff not shown]" in text
 
 
 def test_build_lists_files_and_turns_reasoning_off_by_default() -> None:

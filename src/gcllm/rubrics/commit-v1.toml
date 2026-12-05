@@ -1,0 +1,29 @@
+# Rubric for commit messages, in Rewardkit's judge format
+# (https://docs.harborframework.com/rewardkit/judge-criteria).
+#
+# `gcllm judge` reads the criteria and [scoring] to label logged turns. `gcllm export harbor`
+# copies this file into each task, where Rewardkit runs it as the verifier's judge; the [judge]
+# table only matters there.
+
+[judge]
+judge = "openai/judge"
+files = ["/app/.gcllm/change.diff", "/app/.gcllm/message.txt"]
+
+[[criterion]]
+name = "accurate"
+description = "Everything the commit message says is true of the diff: it mentions no change that the diff does not contain."
+type = "binary"
+weight = 2.0
+
+[[criterion]]
+name = "main_change"
+description = "The commit message names the main change that the diff makes, not just a side effect or the files touched."
+type = "binary"
+
+[[criterion]]
+name = "specific"
+description = "The commit message is specific to this diff: a generic message such as 'Update files' or 'Fix bug' does not pass."
+type = "binary"
+
+[scoring]
+aggregation = "weighted-mean"

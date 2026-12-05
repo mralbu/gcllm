@@ -11,8 +11,10 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_MODEL = "gemini/gemini-flash-lite-latest"
+DEFAULT_JUDGE_MODEL = "gemini/gemini-flash-latest"
 THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
 FENCE_LINE = re.compile(r"^\s*```.*$", re.MULTILINE)
+_NO_SCHEMA_MODELS: set[str] = set()
 
 
 class RunnerError(Exception):
@@ -98,20 +100,65 @@ def generate_commit(
     return Generation(text=draft, latency_ms=gen.latency_ms)
 
 
+def _schema_unsupported(err: RunnerError) -> bool:
+    return "does not support schemas" in str(err).lower()
+
+
+def _json_fallback_prompt(system_prompt: str, schema: str) -> str:
+    return (
+        f"{system_prompt}\n\n"
+        "Respond with ONLY a single valid JSON object (no markdown fences, no extra text) "
+        f"with these fields:\n{schema}"
+    )
+
+
+def _extract_first_json_object(text: str) -> dict[str, Any] | None:
+    decoder = json.JSONDecoder()
+    start = text.find("{")
+    while start != -1:
+        try:
+            candidate, _ = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            start = text.find("{", start + 1)
+            continue
+        if isinstance(candidate, dict):
+            return candidate
+        start = text.find("{", start + 1)
+    return None
+
+
+def _parse_json_object(raw: str) -> dict[str, Any]:
+    cleaned = clean_draft(raw)
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError as err:
+        extracted = _extract_first_json_object(cleaned)
+        if extracted is not None:
+            return extracted
+        raise RunnerError(f"judge did not return valid JSON: {err}") from err
+    if not isinstance(parsed, dict):
+        raise RunnerError("judge JSON was not an object")
+    return parsed
+
+
 def generate_json(
     user_input: str,
     model: str,
     prompt: PromptSpec,
     schema: str,
 ) -> tuple[dict[str, Any], int]:
-    """Call `llm --schema` and parse the returned JSON object."""
-    args = ["-m", model, "-s", prompt.text, "--schema", schema, "--no-log"]
-    gen = _run_llm(args, user_input)
-    cleaned = clean_draft(gen.text)
-    try:
-        parsed = json.loads(cleaned)
-    except json.JSONDecodeError as err:
-        raise RunnerError(f"judge did not return valid JSON: {err}") from err
-    if not isinstance(parsed, dict):
-        raise RunnerError("judge JSON was not an object")
-    return parsed, gen.latency_ms
+    """Call `llm --schema` (falling back to prompted JSON if unsupported) and parse the object."""
+    gen: Generation | None = None
+    if model not in _NO_SCHEMA_MODELS:
+        args = ["-m", model, "-s", prompt.text, "--schema", schema, "--no-log"]
+        try:
+            gen = _run_llm(args, user_input)
+        except RunnerError as err:
+            if not _schema_unsupported(err):
+                raise
+            _NO_SCHEMA_MODELS.add(model)
+    if gen is None:
+        fallback_prompt = _json_fallback_prompt(prompt.text, schema)
+        args = ["-m", model, "-s", fallback_prompt, "--no-log"]
+        gen = _run_llm(args, user_input)
+    return _parse_json_object(gen.text), gen.latency_ms

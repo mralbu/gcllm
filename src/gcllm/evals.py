@@ -120,11 +120,19 @@ def judge_input(run: RunRow) -> str:
     )
 
 
+def _as_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "1", "yes"}
+    return bool(value)
+
+
 def score_judge_verdict(verdict: dict[str, Any]) -> tuple[bool, float]:
     """Compute `(passed, score)` from a judge JSON response."""
-    accurate = bool(verdict.get("accurate", False))
-    main_change = bool(verdict.get("main_change", False))
-    specific = bool(verdict.get("specific", False))
+    accurate = _as_bool(verdict.get("accurate", False))
+    main_change = _as_bool(verdict.get("main_change", False))
+    specific = _as_bool(verdict.get("specific", False))
     # Weighted mean: accuracy and main_change weigh 2 each, specific weighs 1.
     score = (2 * int(accurate) + 2 * int(main_change) + int(specific)) / 5.0
     passed = accurate and main_change

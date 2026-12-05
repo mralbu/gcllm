@@ -182,3 +182,87 @@ def test_live_commit_edit_invokes_editor(tmp_path: Path, monkeypatch: pytest.Mon
         rows = database.fetch_report_rows()
     assert len(rows) == 1
     assert rows[0]["outcome"] == "edited"
+
+
+def test_evals_db_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    db_file = tmp_path / "gcllm.db"
+    cli_runner = CliRunner()
+
+    res = cli_runner.invoke(cli.cli, ["--db", str(db_file), "evals", "db", "path"])
+    assert res.exit_code == 0, res.output
+    assert res.output.strip() == str(db_file)
+
+    res = cli_runner.invoke(cli.cli, ["--db", str(db_file), "evals", "db", "stats"])
+    assert res.exit_code == 0, res.output
+    assert "(not created)" in res.output
+    assert not db_file.exists()
+
+    with db.Database(db_file) as database:
+        cid = database.insert_commit(
+            source="import",
+            repo="demo",
+            sha="abc",
+            diff_stat="a.py | 1 +",
+            diff="+x = 1",
+            human_message="feat: add x",
+        )
+        assert cid is not None
+        rid = database.insert_run(
+            commit_id=cid,
+            model="m1",
+            prompt_name="commit",
+            prompt_sha="sha1",
+            draft="feat: add x",
+            latency_ms=100,
+            outcome="eval",
+        )
+        database.upsert_grade(run_id=rid, grader="judge:j1", passed=True, score=1.0, details={})
+
+    res = cli_runner.invoke(cli.cli, ["--db", str(db_file), "evals", "db", "stats"])
+    assert res.exit_code == 0, res.output
+    assert "commits: 1" in res.output
+    assert "m1: 1" in res.output
+    assert "judge:j1: 1" in res.output
+
+    launched: list[tuple[str, Path]] = []
+    monkeypatch.setattr(
+        db,
+        "open_datasette",
+        lambda path, *, open_browser=True: launched.append(("datasette", path)) or 0,
+    )
+    monkeypatch.setattr(
+        db,
+        "open_shell",
+        lambda path: launched.append(("shell", path)) or 0,
+    )
+
+    res = cli_runner.invoke(cli.cli, ["--db", str(db_file), "evals", "db", "datasette"])
+    assert res.exit_code == 0, res.output
+    res = cli_runner.invoke(cli.cli, ["--db", str(db_file), "evals", "db", "shell"])
+    assert res.exit_code == 0, res.output
+    assert launched == [("datasette", db_file), ("shell", db_file)]
+
+    # Clear requires exactly one target flag.
+    res = cli_runner.invoke(cli.cli, ["--db", str(db_file), "evals", "db", "clear"])
+    assert res.exit_code != 0
+    assert "Specify exactly one" in res.output
+
+    # Confirmation defaults to no.
+    res = cli_runner.invoke(
+        cli.cli, ["--db", str(db_file), "evals", "db", "clear", "--grader", "judge:j1"], input="\n"
+    )
+    assert res.exit_code == 0, res.output
+    assert "Aborted." in res.output
+
+    # Scoped clear with --yes.
+    res = cli_runner.invoke(
+        cli.cli, ["--db", str(db_file), "evals", "db", "clear", "--grader", "judge:j1", "--yes"]
+    )
+    assert res.exit_code == 0, res.output
+    assert "0 commit(s), 0 run(s), and 1 grade(s)" in res.output
+
+    res = cli_runner.invoke(
+        cli.cli, ["--db", str(db_file), "evals", "db", "clear", "--all", "--yes"]
+    )
+    assert res.exit_code == 0, res.output
+    assert "1 commit(s), 1 run(s), and 0 grade(s)" in res.output

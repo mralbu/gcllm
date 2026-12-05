@@ -2,11 +2,18 @@
 
 import json
 import os
+import shutil
 import sqlite3
+import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+
+class DatabaseError(Exception):
+    """Database inspection or external tool launch failed."""
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS commits (
@@ -75,6 +82,25 @@ class RunRow:
     diff_stat: str
     diff: str
     human_message: str | None
+
+
+@dataclass(frozen=True)
+class DbStats:
+    path: Path
+    exists: bool
+    size_bytes: int
+    commits: int
+    runs: int
+    grades: int
+    runs_by_model: tuple[tuple[str, int], ...]
+    grades_by_grader: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True)
+class ClearResult:
+    commits: int = 0
+    runs: int = 0
+    grades: int = 0
 
 
 def utc_now() -> str:
@@ -262,3 +288,104 @@ class Database:
             (judge_grader,),
         ).fetchall()
         return [(bool(r["human_passed"]), bool(r["judge_passed"])) for r in rows]
+
+    def stats(self) -> DbStats:
+        """Return file size and row counts across commits, runs, and grades."""
+        commits = int(self.conn.execute("SELECT COUNT(*) FROM commits").fetchone()[0])
+        runs = int(self.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0])
+        grades = int(self.conn.execute("SELECT COUNT(*) FROM grades").fetchone()[0])
+        model_rows = self.conn.execute(
+            "SELECT model, COUNT(*) AS n FROM runs GROUP BY model ORDER BY n DESC, model ASC"
+        ).fetchall()
+        grader_rows = self.conn.execute(
+            "SELECT grader, COUNT(*) AS n FROM grades GROUP BY grader ORDER BY n DESC, grader ASC"
+        ).fetchall()
+        size_bytes = self.path.stat().st_size if self.path.is_file() else 0
+        return DbStats(
+            path=self.path,
+            exists=self.path.is_file(),
+            size_bytes=size_bytes,
+            commits=commits,
+            runs=runs,
+            grades=grades,
+            runs_by_model=tuple((str(r["model"]), int(r["n"])) for r in model_rows),
+            grades_by_grader=tuple((str(r["grader"]), int(r["n"])) for r in grader_rows),
+        )
+
+    def clear_grades(self, grader: str) -> ClearResult:
+        """Delete all grades recorded by `grader`."""
+        grades = self.conn.execute("DELETE FROM grades WHERE grader = ?", (grader,)).rowcount
+        self.conn.commit()
+        return ClearResult(grades=grades)
+
+    def clear_model(self, model: str) -> ClearResult:
+        """Delete all runs for `model` along with their child grades."""
+        grades = self.conn.execute(
+            "DELETE FROM grades WHERE run_id IN (SELECT id FROM runs WHERE model = ?)",
+            (model,),
+        ).rowcount
+        runs = self.conn.execute("DELETE FROM runs WHERE model = ?", (model,)).rowcount
+        self.conn.commit()
+        return ClearResult(runs=runs, grades=grades)
+
+    def clear_all(self) -> ClearResult:
+        """Delete all commits, runs, and grades and compact the database file."""
+        grades = self.conn.execute("DELETE FROM grades").rowcount
+        runs = self.conn.execute("DELETE FROM runs").rowcount
+        commits = self.conn.execute("DELETE FROM commits").rowcount
+        self.conn.commit()
+        self.conn.execute("VACUUM")
+        return ClearResult(commits=commits, runs=runs, grades=grades)
+
+
+def inspect_stats(path: Path) -> DbStats:
+    """Inspect database stats without creating the file if it does not exist."""
+    if not path.is_file():
+        return DbStats(
+            path=path,
+            exists=False,
+            size_bytes=0,
+            commits=0,
+            runs=0,
+            grades=0,
+            runs_by_model=(),
+            grades_by_grader=(),
+        )
+    with Database(path) as database:
+        return database.stats()
+
+
+def datasette_command(path: Path, *, open_browser: bool = True) -> list[str]:
+    """Build the command to launch Datasette on `path` (`datasette` or `uvx datasette`)."""
+    if shutil.which("datasette"):
+        cmd = ["datasette", str(path)]
+    elif shutil.which("uvx"):
+        cmd = ["uvx", "datasette", str(path)]
+    else:
+        raise DatabaseError("neither `datasette` nor `uvx` found on PATH")
+    if open_browser:
+        cmd.append("-o")
+    return cmd
+
+
+def open_datasette(path: Path, *, open_browser: bool = True) -> int:
+    """Launch Datasette against `path` and return its exit code."""
+    if not path.is_file():
+        raise DatabaseError(f"database not found: {path}")
+    cmd = datasette_command(path, open_browser=open_browser)
+    try:
+        return subprocess.run(cmd, check=False).returncode
+    except KeyboardInterrupt:
+        return 0
+
+
+def open_shell(path: Path) -> int:
+    """Open an interactive `sqlite3` shell on `path` with foreign keys enabled."""
+    if not path.is_file():
+        raise DatabaseError(f"database not found: {path}")
+    if not shutil.which("sqlite3"):
+        raise DatabaseError("`sqlite3` executable not found on PATH")
+    return subprocess.run(
+        ["sqlite3", "-cmd", "PRAGMA foreign_keys = ON;", str(path)],
+        check=False,
+    ).returncode

@@ -7,6 +7,14 @@ import pytest
 from gcllm import config
 
 
+def test_config_default_judge_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GCLLM_JUDGE", raising=False)
+
+    loaded = config.load(tmp_path / "missing.toml")
+
+    assert loaded.judge_model == config.Setting("gemini/gemini-flash-latest", "default")
+
+
 def test_config_precedence_env_over_file_over_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -42,4 +50,5 @@ def test_ensure_file_creates_valid_starter(tmp_path: Path) -> None:
     assert config.read_file(created) == {}
     text = created.read_text(encoding="utf-8")
     assert '# prompt = "commit"' in text
+    assert '# judge_model = "gemini/gemini-flash-latest"' in text
     assert '# judge_prompt = "judge"' in text

@@ -13,7 +13,7 @@ STARTER_TOML = f"""\
 # Uncomment any line to override its default.
 # model = "{runner.DEFAULT_MODEL}"
 # prompt = "commit"
-# judge_model = "{runner.DEFAULT_MODEL}"
+# judge_model = "{runner.DEFAULT_JUDGE_MODEL}"
 # judge_prompt = "judge"
 # db = "~/.local/share/gcllm/gcllm.db"
 """
@@ -89,7 +89,7 @@ def load(path: Path | None = None) -> Config:
     return Config(
         model=_resolve("model", runner.DEFAULT_MODEL, file_data, "GCLLM_MODEL"),
         prompt=_resolve("prompt", "commit", file_data, None),
-        judge_model=_resolve("judge_model", runner.DEFAULT_MODEL, file_data, "GCLLM_JUDGE"),
+        judge_model=_resolve("judge_model", runner.DEFAULT_JUDGE_MODEL, file_data, "GCLLM_JUDGE"),
         judge_prompt=_resolve("judge_prompt", "judge", file_data, None),
         db=_resolve("db", default_db, file_data, "GCLLM_DB"),
     )

@@ -13,6 +13,7 @@ description: Draft git commit messages via `llm`, log outcomes to SQLite, and be
 - `gcllm evals review [-m MODEL] [--limit 25]` — Interactively hand-label drafts (`y`/`n` + note) for error analysis and judge calibration.
 - `gcllm evals judge [-m JUDGE_MODEL] [-p PROMPT] [--limit N]` — Grade ungraded runs with an LLM judge and print agreement against human reviews.
 - `gcllm evals report [--csv FILE]` — Print (and optionally export) a `model x prompt` summary table.
+- `gcllm evals db path | stats | datasette [--no-open] | shell | clear (--grader G | --model M | --all) [-y]` — Inspect, query, or selectively clear the SQLite evaluation database.
 - `gcllm config path | show | edit | prompt [NAME]` — Inspect/edit `~/.config/gcllm/config.toml` or print a prompt.
 - `gcllm completions <bash|zsh|fish>` — Print shell completion script.
 
@@ -20,5 +21,5 @@ description: Draft git commit messages via `llm`, log outcomes to SQLite, and be
 
 - `GCLLM_CONFIG`: path to `config.toml` (default: `~/.config/gcllm/config.toml`).
 - `GCLLM_MODEL`: default model for `gcllm` (fallback: `gemini/gemini-flash-lite-latest`).
-- `GCLLM_JUDGE`: default model for `gcllm evals judge`.
+- `GCLLM_JUDGE`: default model for `gcllm evals judge` (fallback: `gemini/gemini-flash-latest`).
 - `GCLLM_DB`: SQLite database path (default: `~/.local/share/gcllm/gcllm.db`).

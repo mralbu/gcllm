@@ -54,6 +54,14 @@ def test_score_judge_verdict_bounds(accurate: bool, main_change: bool, specific:
     assert 0.0 <= score <= 1.0
 
 
+def test_score_judge_verdict_handles_string_booleans() -> None:
+    passed, score = evals.score_judge_verdict(
+        {"accurate": "false", "main_change": "true", "specific": "false"}
+    )
+    assert passed is False
+    assert score == 0.4
+
+
 def test_build_report_aggregates_by_model_and_prompt() -> None:
     rows = [
         {

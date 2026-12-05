@@ -45,7 +45,7 @@ gcllm evals run -m qwen3:1.7b
 gcllm evals review --limit 25
 
 # 4. Run an LLM-as-a-judge and check its agreement against your hand labels
-gcllm evals judge -m gemini/gemini-flash-latest
+gcllm evals judge                   # uses $GCLLM_JUDGE or gemini/gemini-flash-latest
 
 # 5. Compare models & prompts (rules, human pass rate, judge score, median latency)
 gcllm evals report

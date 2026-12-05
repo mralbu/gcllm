@@ -168,7 +168,7 @@ def task_config(
         "diff_truncated": ref.truncated,
         "reference_score": scores.get((ref.turn_id, target)),
     }
-    if ref.source == "gcllm":
+    if ref.source == "gcllm" or len(session) > 1:  # not for a lone hand-written message
         metadata["candidates"] = _candidates(session, scores)
     verifier: dict[str, Any] = {"environment_mode": "shared", "timeout_sec": 600.0}
     if options.judge:

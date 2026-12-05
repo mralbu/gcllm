@@ -27,12 +27,16 @@ Repository = "https://github.com/mralbu/gcllm"
 local = [
     "llama-cpp-python>=0.3.38",
 ]
+report = [
+    "polars>=2.2.0",
+]
 
 [dependency-groups]
 dev = [
     "coverage>=7.16",
     "griffe>=2.4",
     "hypothesis>=6.170",
+    "polars>=2.2.0",
     "prek>=0.5.5",
     "pytest>=9.1",
     "radon>=6.0",
@@ -79,7 +83,9 @@ max-complexity = 10
 
 [tool.vulture]
 paths = ["src", "tests"]
-ignore_decorators = ["@*.command", "@*.group"] # click registers these, nothing calls them
+# click registers commands and groups, Rewardkit and pytest call criteria and fixtures.
+ignore_decorators = ["@*.command", "@*.group", "@criterion", "@pytest.fixture"]
+ignore_names = ["do_POST", "log_message", "format"] # http.server's handler interface
 
 [tool.ty.terminal]
 error-on-warning = true

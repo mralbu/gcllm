@@ -16,10 +16,9 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
-from .gitops import EMPTY_TREE, Change, file_mode, pre_image
+from .gitops import Change, file_mode, pre_image
 
 SCHEMA = 1
-OUTCOMES = ("accepted", "edited", "regenerated", "declined", "dry_run", "error", "human")
 
 
 @dataclass(frozen=True)
@@ -28,7 +27,7 @@ class Turn:
     session_id: str
     seq: int  # position of this candidate within its session, from 0
     timestamp: str
-    source: str  # "gcllm" for generated messages, "history" for imported commits
+    source: str  # "gcllm": proposed while committing; "history": imported commit; "eval"
     repo_name: str
     repo_id: str
     base: str
@@ -38,6 +37,8 @@ class Turn:
     prompt: str  # the user prompt as the model saw it (file list and compacted diff)
     truncated: bool
     message: str  # the candidate: what the model wrote, or the human's message for history
+    # accepted, edited, regenerated, declined, dry_run or error; "human" for an imported
+    # commit; "eval" for a candidate generated afterwards.
     outcome: str
     final_message: str | None = None  # what was committed, when something was
     commit_sha: str | None = None
@@ -150,7 +151,3 @@ class Store:
                 if handle is not None:
                     members[info.name] = handle.read()
         return members
-
-
-def describe_base(base: str) -> str:
-    return "(first commit)" if base == EMPTY_TREE else base[:12]

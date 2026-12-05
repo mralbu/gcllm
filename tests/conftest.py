@@ -1,5 +1,4 @@
 import subprocess
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -60,11 +59,6 @@ class FakeBackend:
         if isinstance(reply, Exception):
             raise reply
         return Result(text=reply, model=self.model, latency_ms=5, prompt_tokens=10)
-
-
-@pytest.fixture
-def fake_backend() -> Callable[..., FakeBackend]:
-    return FakeBackend
 
 
 __all__ = ["BackendError", "FakeBackend", "run_git"]

@@ -1,5 +1,6 @@
 """Command-line interface."""
 
+import importlib
 import json
 import sys
 from dataclasses import asdict, replace
@@ -10,7 +11,7 @@ import click
 from click.shell_completion import get_completion_class
 
 from . import config as config_module
-from . import daemon, gitops, harbor, importer, logs, models, paths, session
+from . import daemon, evaluate, gitops, harbor, importer, logs, models, paths, session
 from . import judge as judge_module
 from .backends import Backend, BackendError, create
 from .backends.local import LocalBackend
@@ -29,6 +30,7 @@ ERRORS = (
     LookupError,
     judge_module.RubricError,
 )
+SOURCES = click.Choice(["gcllm", "history", "eval"])
 CHOICES = {"y": "accept", "e": "edit", "r": "regenerate", "n": "decline"}
 
 
@@ -260,7 +262,7 @@ def stop_local(backend: Backend) -> None:
 
 @cli.command(name="judge")
 @click.option("-n", "--limit", type=int, help="Label at most N messages.")
-@click.option("--source", type=click.Choice(["gcllm", "history"]), help="Only this source.")
+@click.option("--source", type=SOURCES, help="Only this source.")
 @click.option(
     "--rubric",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -317,6 +319,70 @@ def judge_command(
     click.echo(f"labelled {labelled}, failed {failed}, already labelled {skipped}")
 
 
+@cli.command(name="eval")
+@click.option("-n", "--limit", type=int, help="Generate for at most N changes.")
+@click.option("--source", type=click.Choice(["gcllm", "history"]), help="Only this source.")
+@click.option("--backend", type=click.Choice(["local", "openai"]), help="Inference backend.")
+@click.option("--model", help="Model name, .gguf path, or remote model id.")
+@click.option("--base-url", help="URL of an OpenAI-compatible server (openai backend).")
+def eval_command(
+    limit: int | None,
+    source: str | None,
+    backend: str | None,
+    model: str | None,
+    base_url: str | None,
+) -> None:
+    """Generate a message for each committed change in the log, without committing.
+
+    Changes this model and prompt already have a candidate for are skipped. Grade the new
+    candidates with `gcllm judge --source eval` and compare them with `gcllm report`.
+    """
+    try:
+        config = load_config(backend, model, base_url)
+        store = Store()
+        generator = generation_backend(config)
+        todo, skipped = evaluate.pending(store.turns(), generator.model, source)
+        todo = todo[:limit] if limit is not None else todo
+        if todo and config.generation.backend == "local":
+            ensure_model(config.generation.model)
+        generated = failed = 0
+        for index, made in enumerate(evaluate.run(generator, config.generation, todo), 1):
+            where = f"[{index}/{len(todo)}] {made.reference.turn_id[:8]}"
+            if made.turn is None:
+                failed += 1
+                info(f"{where} failed: {made.error}")
+                continue
+            store.append_turn(made.turn)
+            generated += 1
+            info(f"{where} {made.turn.message.splitlines()[0]}")
+    except ERRORS as err:
+        raise click.ClickException(str(err)) from err
+    click.echo(f"generated {generated}, failed {failed}, already done {skipped}")
+
+
+@cli.command()
+@click.option(
+    "--csv",
+    "csv_file",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Also write one row per judged message to this CSV file.",
+)
+def report(csv_file: Path | None) -> None:
+    """Compare judge scores across kinds of message (accepted, edited, by hand, ...) and models."""
+    try:
+        module = importlib.import_module("gcllm.report")
+    except ImportError as err:
+        hint = "the report needs polars: install it with `uv tool install 'gcllm[report]'`"
+        raise click.ClickException(hint) from err
+    store = Store()
+    judged = module.frame(store.turns(), store.labels())
+    if judged.is_empty():
+        raise click.ClickException("no judged messages yet: run `gcllm judge` first")
+    if csv_file:
+        judged.write_csv(csv_file)
+    click.echo(module.render(module.summary(judged)))
+
+
 @cli.group(name="export")
 def export_group() -> None:
     """Export the log as a dataset."""
@@ -371,7 +437,7 @@ def logs_group() -> None:
 
 @logs_group.command(name="list")
 @click.option("-n", "--limit", default=20, show_default=True, help="Newest N turns.")
-@click.option("--source", type=click.Choice(["gcllm", "history"]), help="Only this source.")
+@click.option("--source", type=SOURCES, help="Only this source.")
 @click.option("--outcome", help="Only this outcome (accepted, edited, declined, human, ...).")
 def logs_list(limit: int, source: str | None, outcome: str | None) -> None:
     """List the newest turns, oldest first."""

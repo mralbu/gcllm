@@ -101,3 +101,16 @@ def test_build_truncates_to_the_context_window() -> None:
     built = prompt.build(change(diff_for("a.py", 5000)), 1024, [])
     assert built.truncated
     assert len(built.user) < 1024 * prompt.CHARS_PER_TOKEN
+
+
+def test_shorten_halves_the_diff_and_keeps_the_request() -> None:
+    user = "Files changed:\n- a (+9 -0)\n\nDiff:\n" + "+line\n" * 100
+    user += "\n\nWrite the commit message for this change. /no_think"
+    short = prompt.shorten(user)
+    assert len(short) < len(user) * 0.6
+    assert short.startswith("Files changed:\n- a (+9 -0)")
+    assert short.endswith(
+        "[... the rest of the diff is not shown]\n\n"
+        "Write the commit message for this change. /no_think"
+    )
+    assert len(prompt.shorten("no usual ending " * 10)) == 80

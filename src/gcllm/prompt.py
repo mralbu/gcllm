@@ -119,6 +119,14 @@ def build(change: Change, n_ctx: int, subjects: list[str], reasoning: bool = Fal
     return Prompt(system_prompt(), user, truncated)
 
 
+def shorten(user: str) -> str:
+    """A logged user prompt with half of its diff, for a model whose context it does not fit."""
+    head, mark, tail = user.rpartition("\n\nWrite the commit message")
+    if not mark:
+        return user[: len(user) // 2]
+    return head[: len(head) // 2] + "\n[... the rest of the diff is not shown]" + mark + tail
+
+
 def parse(raw: str) -> Reply:
     """Extract the commit message (and the reasoning, if any) from a model reply."""
     reasoning = "\n".join(m.strip() for m in THINK.findall(raw)).strip()

@@ -103,9 +103,3 @@ def download(spec: ModelSpec, progress: Progress | None = None) -> Path:
         raise ModelError(f"checksum mismatch for {spec.filename}: the download was discarded")
     partial.replace(target)
     return target
-
-
-def ensure(model: str, progress: Progress | None = None) -> Path:
-    """The model's file, downloading it first if it is a catalog model not yet on disk."""
-    found = resolve(model)
-    return found if isinstance(found, Path) else download(found, progress)

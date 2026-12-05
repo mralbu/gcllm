@@ -9,7 +9,7 @@ description: >-
 
 Local LLM commit messages, with logs, judge labels and Harbor dataset export.
 
-Install with `uv tool install 'gcllm[local]'` (or, inside the project, run it as
+Install with `uv tool install 'gcllm[local,report]'` (or, inside the project, run it as
 `uv run gcllm`). `gcllm --help` and `gcllm COMMAND --help`
 list every option.
 
@@ -33,6 +33,8 @@ list every option.
 | `logs stats` | Counts, acceptance and edit rates, latency |
 | `judge [-n N] [--source S] [--rubric FILE] [--samples N]` | Label turns with an LLM judge; labelled turns are skipped |
 | `judge --backend openai --base-url URL --model ID` | Judge with an OpenAI-compatible server instead of the local judge model |
+| `eval [-n N] [--source S] [--backend B] [--model M]` | Generate a message for each committed change in the log, without committing (source `eval`) |
+| `report [--csv FILE]` | Judge scores by kind of message and model (needs the `report` extra) |
 | `export harbor OUT [--repo R] [--exclude-repo R] [--source S] [--min-score X]` | Write a Harbor dataset: one task per committed change |
 | `export harbor OUT --no-judge` / `--allow-secrets` / `--org NAME` / `--rubric FILE` | Tasks graded by checks only / keep changes that may hold a credential / task name prefix / the tasks' rubric |
 | `completion SHELL` | Print the completion script for bash, zsh or fish |
@@ -51,6 +53,10 @@ gcllm --dry-run       # only print the message
 gcllm import ~/code/project -n 100   # start the log from commits you already wrote
 gcllm judge                          # label every unlabelled message (slow on a CPU)
 gcllm logs stats
+
+gcllm eval --model qwen3-1.7b        # what would another model have written?
+gcllm judge --source eval
+gcllm report                         # accepted, edited, by hand, eval candidates: mean scores
 ```
 
 ## Harbor dataset

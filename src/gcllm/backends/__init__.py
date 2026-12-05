@@ -1,7 +1,7 @@
 """Inference backends: one interface for generating commit messages and for judging."""
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 
@@ -32,7 +32,6 @@ class Result:
     latency_ms: int
     prompt_tokens: int = 0
     completion_tokens: int = 0
-    extra: dict[str, Any] = field(default_factory=dict)
 
 
 class Backend(Protocol):

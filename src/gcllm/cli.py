@@ -1,17 +1,26 @@
 """Command-line interface."""
 
+import sys
+from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
 
 import click
 from click.shell_completion import get_completion_class
 
-from .core import greet
+from . import config as config_module
+from . import daemon, gitops, models, paths, session
+from .backends import Backend, BackendError, create
+from .backends.local import LocalBackend
+from .config import Config, ConfigError
+from .store import Store
 
 APP_NAME = "gcllm"
 COMPLETE_VAR = f"_{APP_NAME.replace('-', '_').upper()}_COMPLETE"
 SHELLS = ["bash", "zsh", "fish"]
 SKILLS_DIR = Path.home() / ".claude" / "skills"
+ERRORS = (gitops.GitError, BackendError, models.ModelError, ConfigError)
+CHOICES = {"y": "accept", "e": "edit", "r": "regenerate", "n": "decline"}
 
 
 def skill_text() -> str:
@@ -19,17 +28,189 @@ def skill_text() -> str:
     return files("gcllm").joinpath("SKILL.md").read_text(encoding="utf-8")
 
 
-@click.group(context_settings={"help_option_names": ["-h", "--help"]})
+def info(text: str) -> None:
+    """Progress and status go to stderr; stdout carries only results."""
+    click.echo(text, err=True)
+
+
+def load_config(backend: str | None, model: str | None, base_url: str | None) -> Config:
+    config = config_module.load()
+    overrides = {"backend": backend, "model": model, "base_url": base_url}
+    given = {key: value for key, value in overrides.items() if value is not None}
+    return replace(config, generation=replace(config.generation, **given))
+
+
+def generation_backend(config: Config) -> Backend:
+    gen = config.generation
+    return create(gen.backend, gen.model, gen.base_url, gen.api_key_env, config.server)
+
+
+def ensure_model(model: str) -> Path:
+    """Download a catalog model on first use, with a progress bar."""
+    spec = models.resolve(model)
+    if isinstance(spec, Path) or models.is_downloaded(model):
+        return models.local_path(model)
+    info(f"Downloading the model (one-time) to {paths.models_dir()}/")
+    info(f"  {spec.url} ({spec.size / 1e6:.0f} MB)")
+    with click.progressbar(length=spec.size, file=sys.stderr) as bar:
+        return models.download(spec, lambda done, _total: bar.update(done - bar.pos))
+
+
+def ask_user(candidate: session.Candidate) -> session.Decision:
+    """Show a candidate and ask what to do with it."""
+    while True:
+        answer = click.prompt(
+            "Commit with this message? [y]es / [e]dit / [r]egenerate / [n]o",
+            type=click.Choice(list(CHOICES), case_sensitive=False),
+            default="n",
+            show_choices=False,
+            show_default=False,
+            err=True,
+        )
+        action = CHOICES[answer.lower()]
+        if action != "edit":
+            return session.Decision(action)
+        edited = click.edit(candidate.message)
+        if edited and edited.strip():
+            return session.Decision("edit", edited.strip())
+        info("The message was not changed.")
+
+
+def show(candidate: session.Candidate, reasoning: bool, debug: bool) -> None:
+    if candidate.truncated:
+        info("! The diff was too long for the model's context: only part of it was shown.")
+    if debug:
+        result = candidate.result
+        info(f"[{result.model}: {result.prompt_tokens} prompt tokens, {result.latency_ms} ms]")
+        info(f"[raw reply] {result.text!r}")
+    if reasoning and candidate.reasoning:
+        info(f"\nReasoning:\n{candidate.reasoning}")
+    info("\nResponse:")
+    click.echo(candidate.message)
+    info("")
+
+
+@click.group(invoke_without_command=True, context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(package_name="gcllm")
-def cli() -> None:
-    """Local LLM commit messages, with logs, judge labels and Harbor dataset export."""
+@click.option("-y", "--yes", is_flag=True, help="Commit the first message without asking.")
+@click.option("--dry-run", is_flag=True, help="Generate and print a message; do not commit.")
+@click.option("--reasoning", is_flag=True, help="Let the model think first, and show it.")
+@click.option("--diff", "show_diff", is_flag=True, help="Print the prompt sent to the model.")
+@click.option("--debug", is_flag=True, help="Print the raw model reply and timings.")
+@click.option("--backend", type=click.Choice(["local", "openai"]), help="Inference backend.")
+@click.option("--model", help="Model name, .gguf path, or remote model id.")
+@click.option("--base-url", help="URL of an OpenAI-compatible server (openai backend).")
+@click.pass_context
+def cli(
+    ctx: click.Context,
+    yes: bool,
+    dry_run: bool,
+    reasoning: bool,
+    show_diff: bool,
+    debug: bool,
+    backend: str | None,
+    model: str | None,
+    base_url: str | None,
+) -> None:
+    """Write a commit message for the staged changes with a local model, then commit.
+
+    Run it where you would run `git commit -m`: stage your changes, run `gcllm`, and accept,
+    edit, regenerate or decline the message it proposes.
+    """
+    if ctx.invoked_subcommand is not None:
+        return
+    try:
+        config = load_config(backend, model, base_url)
+        repo = gitops.repo_root(Path.cwd())
+        change = gitops.staged(repo)
+        if config.generation.backend == "local":
+            ensure_model(config.generation.model)
+        added, removed = change.lines_added, change.lines_removed
+        info(f"✓ Staged: {len(change.files)} file(s), +{added} -{removed}")
+        info("  Generating commit message...")
+
+        def ask(candidate: session.Candidate) -> session.Decision:
+            if show_diff:
+                info(candidate.prompt)
+            show(candidate, reasoning, debug)
+            if yes or dry_run:
+                return session.Decision("accept")
+            decision = ask_user(candidate)
+            if decision.action == "regenerate":
+                info("  Generating another message...")
+            return decision
+
+        outcome = session.run(
+            repo,
+            generation_backend(config),
+            config,
+            ask,
+            session.Options(reasoning=reasoning, dry_run=dry_run),
+            Store() if config.log.enabled else None,
+        )
+    except ERRORS as err:
+        raise click.ClickException(str(err)) from err
+    if outcome.commit_sha:
+        subject = (outcome.message or "").splitlines()[0]
+        info(f"[{outcome.commit_sha[:7]}] {subject}")
+    elif outcome.outcome == "declined":
+        info("Nothing committed.")
 
 
 @cli.command()
-@click.argument("name", default="world")
-def hello(name: str) -> None:
-    """Greet NAME (an example command)."""
-    click.echo(greet(name))
+@click.option("--model", help="Model to download (default: the configured one).")
+def setup(model: str | None) -> None:
+    """Download the local model."""
+    try:
+        name = model or config_module.load().generation.model
+        path = ensure_model(name)
+    except ERRORS as err:
+        raise click.ClickException(str(err)) from err
+    click.echo(path)
+
+
+@cli.command()
+@click.option("--model", required=True, type=click.Path(exists=True, path_type=Path))
+@click.option("--ctx", "n_ctx", default=2048, show_default=True, help="Context size in tokens.")
+@click.option("--threads", default=0, show_default=True, help="CPU threads (0: automatic).")
+@click.option("--idle-timeout", default=300, show_default=True, help="Exit after N idle seconds.")
+def serve(model: Path, n_ctx: int, threads: int, idle_timeout: int) -> None:
+    """Run the model server in the foreground (gcllm normally starts it for you)."""
+    daemon.serve(daemon.ServeOptions(model, n_ctx, threads, idle_timeout))
+
+
+@cli.command()
+def stop() -> None:
+    """Stop the model server, freeing its memory now."""
+    try:
+        config = config_module.load()
+        stopped = LocalBackend(config.generation.model, config.server).stop()
+    except ERRORS as err:
+        raise click.ClickException(str(err)) from err
+    click.echo("Stopped." if stopped else "The server was not running.")
+
+
+@cli.command(name="info")
+def info_command() -> None:
+    """Print the configuration, the model's location and the server's status."""
+    try:
+        config = config_module.load()
+        gen = config.generation
+        click.echo(f"config:   {paths.config_file()}")
+        click.echo(f"data:     {paths.data_dir()}")
+        click.echo(f"backend:  {gen.backend}")
+        if gen.backend != "local":
+            click.echo(f"model:    {gen.model} at {gen.base_url}")
+            return
+        path = models.local_path(gen.model)
+        state = "downloaded" if path.is_file() else "not downloaded (run `gcllm setup`)"
+        click.echo(f"model:    {path} ({state})")
+        status = LocalBackend(gen.model, config.server).status() if path.is_file() else None
+        running = f"running (pid {status['pid']})" if status else "not running"
+        click.echo(f"server:   {running}, context {config.server.n_ctx} tokens")
+        click.echo(f"log:      {daemon.log_path()}")
+    except ERRORS as err:
+        raise click.ClickException(str(err)) from err
 
 
 @cli.command()

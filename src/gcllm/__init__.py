@@ -2,7 +2,5 @@
 
 from importlib.metadata import version
 
-from .core import greet
-
 __version__ = version("gcllm")
-__all__ = ["__version__", "greet"]
+__all__ = ["__version__"]

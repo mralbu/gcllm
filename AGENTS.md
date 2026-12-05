@@ -1,6 +1,6 @@
 # gcllm
 
-Local LLM commit messages, with logs, judge labels and Harbor dataset export.
+Draft git commit messages via `llm`, log outcomes in SQLite, and run small-model evals.
 
 ## Commands
 
@@ -15,8 +15,10 @@ Use `uv add PKG` / `uv add --dev PKG` to add dependencies; never edit `uv.lock` 
 ## Conventions
 
 - Source in `src/gcllm/`, tests in `tests/`, Python 3.13+.
-- Keep logic in pure functions (`core.py` and friends); `cli.py` only parses
-  arguments and prints.
+- Keep logic in small, focused modules (`git.py`, `runner.py`, `db.py`, `evals.py`); `cli.py`
+  only parses arguments and prints.
+- `gcllm` delegates inference to the `llm` CLI subprocess so the user's existing `llm` plugins
+  and keys work automatically.
 - ruff enforces bandit's security rules and a McCabe complexity of at most 10 per function:
   split a function that exceeds it instead of adding `noqa` or raising the limit.
 - Use `assert` only for invariants and type narrowing, never to validate input or

@@ -8,6 +8,7 @@ from statistics import median
 from .store import Turn
 
 DECIDED = ("accepted", "edited", "regenerated", "declined")
+COMMITTED = ("accepted", "edited", "human")
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,29 @@ def select(
         if (source is None or t.source == source) and (outcome is None or t.outcome == outcome)
     ]
     return sorted(chosen, key=lambda t: t.timestamp)
+
+
+def sessions(turns: Iterable[Turn]) -> list[list[Turn]]:
+    """Turns grouped by change, each group in the order its messages were proposed."""
+    groups: dict[str, list[Turn]] = {}
+    for turn in turns:
+        groups.setdefault(turn.session_id, []).append(turn)
+    return [sorted(group, key=lambda t: t.seq) for group in groups.values()]
+
+
+def reference(session: list[Turn]) -> Turn | None:
+    """The turn whose message was committed, if the change was committed."""
+    for turn in reversed(session):
+        if turn.outcome in COMMITTED and (turn.final_message or turn.message).strip():
+            return turn
+    return None
+
+
+def committed_message(turn: Turn) -> tuple[str, str]:
+    """The label target and the text of the message that was committed."""
+    if turn.final_message and turn.final_message != turn.message:
+        return "final_message", turn.final_message
+    return "message", turn.message
 
 
 def line(turn: Turn) -> str:

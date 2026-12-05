@@ -346,15 +346,19 @@ def eval_command(
         if todo and config.generation.backend == "local":
             ensure_model(config.generation.model)
         generated = failed = 0
-        for index, made in enumerate(evaluate.run(generator, config.generation, todo), 1):
-            where = f"[{index}/{len(todo)}] {made.reference.turn_id[:8]}"
-            if made.turn is None:
-                failed += 1
-                info(f"{where} failed: {made.error}")
-                continue
-            store.append_turn(made.turn)
-            generated += 1
-            info(f"{where} {made.turn.message.splitlines()[0]}")
+        try:
+            for index, made in enumerate(evaluate.run(generator, config.generation, todo), 1):
+                where = f"[{index}/{len(todo)}] {made.reference.turn_id[:8]}"
+                if made.turn is None:
+                    failed += 1
+                    info(f"{where} failed: {made.error}")
+                    continue
+                store.append_turn(made.turn)
+                generated += 1
+                info(f"{where} {made.turn.message.splitlines()[0]}")
+        finally:
+            if todo:
+                stop_local(generator)  # a batch job: return the model's memory when done
     except ERRORS as err:
         raise click.ClickException(str(err)) from err
     click.echo(f"generated {generated}, failed {failed}, already done {skipped}")

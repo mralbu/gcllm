@@ -118,7 +118,9 @@ running `gcllm judge` again only grades what is new.
 
 `gcllm report` groups the judged messages by what happened to them (accepted, edited before and
 after your edit, regenerated, declined, written by hand, eval candidate) and by model, with the
-mean score and the pass rate of each criterion. `--csv FILE` writes one row per judged message
+mean score, the pass rate of each criterion and the median time a message took to generate.
+`gcllm eval` covers every committed change in the log, so two models run this way are compared
+on the same changes. None of this needs Harbor or Docker. `--csv FILE` writes one row per judged message
 for your own analysis.
 
 A judge this small is a rough instrument. In a spot check, the 4B judge scored hand-written
@@ -130,6 +132,9 @@ messages such as "Add benchmarks". Each label keeps the judge's reasons: read so
 trusting an average.
 
 ## Harbor datasets
+
+Optional: gcllm does not use Harbor itself. The export is for running the same changes as
+agent tasks in a benchmark harness.
 
 ```sh
 gcllm export harbor ./commit-tasks --min-score 0.75

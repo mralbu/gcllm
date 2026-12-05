@@ -37,6 +37,7 @@ def frame(turns: Iterable[Turn], labels: Iterable[dict[str, Any]]) -> pl.DataFra
                 "repo": turn.repo_name,
                 "timestamp": turn.timestamp,
                 "judge": label.get("judge_model", ""),
+                "seconds": None if turn.latency_ms is None else turn.latency_ms / 1000,
                 "score": float(label["score"]),
                 **criteria,
             }
@@ -45,19 +46,21 @@ def frame(turns: Iterable[Turn], labels: Iterable[dict[str, Any]]) -> pl.DataFra
 
 
 def criteria(judged: pl.DataFrame) -> list[str]:
-    fixed = {"turn_id", "target", "source", "repo", "timestamp", "judge", "score", *KEYS}
+    fixed = {"turn_id", "target", "source", "repo", "timestamp", "judge", "seconds", "score"}
+    fixed |= set(KEYS)
     return [name for name in judged.columns if name not in fixed]
 
 
 def summary(judged: pl.DataFrame) -> pl.DataFrame:
-    """Mean score and per-criterion means for each kind of message and model."""
+    """Mean score, per-criterion means and median generation time, by kind and model."""
     if judged.is_empty():
         schema = {"kind": pl.String, "model": pl.String, "messages": pl.UInt32, "score": pl.Float64}
+        schema["seconds"] = pl.Float64
         return pl.DataFrame(schema=schema)
     means = [pl.col(name).mean() for name in ["score", *criteria(judged)]]
     return (
         judged.group_by(KEYS)
-        .agg(pl.len().alias("messages"), *means)
+        .agg(pl.len().alias("messages"), *means, pl.col("seconds").median())
         .sort("score", "messages", descending=True)
     )
 

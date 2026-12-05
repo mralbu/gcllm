@@ -25,9 +25,9 @@ import tomli_w
 
 from . import gitops, scrub
 from .judge import Rubric, change_text
+from .logs import committed_message, reference, sessions
 from .store import Store, Turn
 
-COMMITTED = ("accepted", "edited", "human")
 LINK_MODES = ("120000", "160000")  # symbolic links and submodules cannot be rebuilt from files
 LINK_IN_PATCH = re.compile(
     r"(?m)^(?:new file mode |deleted file mode |old mode |new mode "
@@ -60,29 +60,6 @@ class Report:
 
 def template(name: str) -> str:
     return files("gcllm").joinpath("harbor_task", name).read_text(encoding="utf-8")
-
-
-def sessions(turns: Iterable[Turn]) -> list[list[Turn]]:
-    """Turns grouped by change, each group in the order its messages were proposed."""
-    groups: dict[str, list[Turn]] = {}
-    for turn in turns:
-        groups.setdefault(turn.session_id, []).append(turn)
-    return [sorted(group, key=lambda t: t.seq) for group in groups.values()]
-
-
-def reference(session: list[Turn]) -> Turn | None:
-    """The turn whose message was committed, if the change was committed."""
-    for turn in reversed(session):
-        if turn.outcome in COMMITTED and (turn.final_message or turn.message).strip():
-            return turn
-    return None
-
-
-def committed_message(turn: Turn) -> tuple[str, str]:
-    """The label target and the text of the message that was committed."""
-    if turn.final_message and turn.final_message != turn.message:
-        return "final_message", turn.final_message
-    return "message", turn.message
 
 
 def latest_scores(labels: Iterable[dict[str, Any]]) -> dict[tuple[str, str], float]:

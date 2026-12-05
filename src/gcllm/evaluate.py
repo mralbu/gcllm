@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from . import prompt
 from .backends import Backend, BackendError, Request, Result
 from .config import GenerationConfig
-from .harbor import reference, sessions
+from .logs import reference, sessions
 from .store import Turn, new_id, now
 
 SHORTEN_ATTEMPTS = 4  # tries per change, halving the diff when it does not fit the model

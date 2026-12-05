@@ -43,8 +43,8 @@ def label(turn_id: str, score: float, target: str = "message", **criteria: float
 
 
 TURNS = [
-    turn("a", "accepted"),
-    turn("b", "accepted"),
+    turn("a", "accepted", latency_ms=400),
+    turn("b", "accepted", latency_ms=600),
     turn("c", "edited", final_message="Return two"),
     turn("d", "regenerated"),
     turn("e", "human"),
@@ -86,9 +86,11 @@ def test_summary_groups_by_kind_and_model() -> None:
         "score": 0.75,
         "accurate": 1.0,
         "specific": 0.5,
+        "seconds": 0.5,
     }
     assert rows[("eval candidate", "big.gguf")]["score"] == 0.75
     assert rows[("written by hand", "")]["messages"] == 1
+    assert rows[("written by hand", "")]["seconds"] is None
     assert table["score"].to_list() == sorted(table["score"].to_list(), reverse=True)
     assert "edited (your version)" in report.render(table)
 

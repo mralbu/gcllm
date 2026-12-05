@@ -139,6 +139,37 @@ def cli(
         )
 
 
+def _read_piped_stdin() -> str | None:
+    if sys.stdin.isatty():
+        return None
+    return sys.stdin.read()
+
+
+def _draft_input() -> str:
+    piped = _read_piped_stdin()
+    if piped is not None:
+        return git.prepare_piped_diff(piped)
+    root = git.repo_root(Path.cwd())
+    return git.staged_change(root).prompt_input
+
+
+@cli.command("draft")
+@click.option("-m", "--model", help="Model name for `llm` (or $GCLLM_MODEL / config.toml).")
+@click.option("-p", "--prompt", "prompt_name", help="Prompt name or .md path.")
+def draft_cmd(model: str | None, prompt_name: str | None) -> None:
+    """Draft a commit message to stdout from piped stdin or staged changes."""
+    cfg = _load_config()
+    try:
+        chosen_model = model or cfg.model.value
+        prompt = runner.load_prompt(prompt_name or cfg.prompt.value)
+        diff_input = _draft_input()
+        gen = runner.generate_commit(diff_input, chosen_model, prompt)
+    except (git.GitError, runner.RunnerError) as err:
+        click.echo(f"gcllm: {err}", err=True)
+        sys.exit(1)
+    click.echo(gen.text)
+
+
 def _echo_split_plan(plan: split_mod.SplitPlan) -> None:
     count = len(plan.commits)
     noun = "commit" if count == 1 else "commits"
@@ -435,6 +466,130 @@ def db_stats_cmd(ctx: click.Context) -> None:
     click.echo(f"grades:  {stats.grades}")
     for grader, count in stats.grades_by_grader:
         click.echo(f"  {grader}: {count}")
+
+
+def _fmt_timestamp(iso: str) -> str:
+    return iso[:16].replace("T", " ")
+
+
+def _first_line(text: str | None) -> str:
+    if not text:
+        return "-"
+    lines = text.splitlines()
+    return lines[0] if lines else "-"
+
+
+def _commit_status(item: db_mod.CommitSummary) -> str:
+    if item.source == "live" and item.latest_outcome:
+        return item.latest_outcome
+    return item.source
+
+
+def _fmt_grade_note(grade: db_mod.GradeDetail) -> str:
+    if grade.grader == "rule":
+        failures = grade.details.get("failures")
+        if isinstance(failures, list) and failures:
+            return ", ".join(str(f) for f in failures)
+        return ""
+    key = "note" if grade.grader == "human" else "reason"
+    return str(grade.details.get(key, "")).strip()
+
+
+def _echo_run_detail(run: db_mod.RunDetail) -> None:
+    prompt_label = f"{run.prompt_name}@{run.prompt_sha[:6]}"
+    click.echo(
+        f"  [run #{run.id}] {run.model} | {prompt_label} | {run.outcome} | {run.latency_ms} ms"
+    )
+    click.echo(f"    draft:  {run.draft}")
+    for grade in run.grades:
+        mark = "PASS" if grade.passed else "FAIL"
+        note = _fmt_grade_note(grade)
+        suffix = f" - {note}" if note else ""
+        click.echo(f"    {grade.grader}: {mark} ({grade.score:.2f}){suffix}")
+
+
+def _echo_commit_detail(detail: db_mod.CommitDetail, *, show_diff: bool) -> None:
+    click.echo(f"commit:  #{detail.id} ({detail.source})")
+    click.echo(f"repo:    {detail.repo}")
+    click.echo(f"sha:     {detail.sha[:7] if detail.sha else '-'}")
+    click.echo(f"date:    {detail.created_at}")
+    click.echo(f"message: {detail.human_message if detail.human_message is not None else '-'}")
+    if detail.diff_stat:
+        click.echo("\ndiff stat:")
+        for line in detail.diff_stat.splitlines():
+            click.echo(f"  {line}")
+    if detail.runs:
+        click.echo(f"\nruns ({len(detail.runs)}):")
+        for run in detail.runs:
+            _echo_run_detail(run)
+    else:
+        click.echo("\nruns:    none")
+    if show_diff and detail.diff:
+        click.echo(f"\ndiff:\n{detail.diff}")
+
+
+@evals_db_group.command("log")
+@click.option(
+    "-n",
+    "--limit",
+    default=20,
+    show_default=True,
+    type=click.IntRange(min=1),
+    help="Maximum commits to show.",
+)
+@click.option("--source", type=click.Choice(["live", "import"]), help="Filter by commit source.")
+@click.option("--repo", help="Filter by repository name.")
+@click.option("-m", "--model", help="Only show commits evaluated by this model.")
+@click.pass_context
+def db_log_cmd(
+    ctx: click.Context,
+    limit: int,
+    source: str | None,
+    repo: str | None,
+    model: str | None,
+) -> None:
+    """Show recent recorded commits and their messages."""
+    commits = db_mod.inspect_recent_commits(
+        _effective_db(ctx, _load_config()),
+        limit=limit,
+        source=source,
+        repo=repo,
+        model=model,
+    )
+    if not commits:
+        click.echo("No commits found.")
+        return
+
+    id_w = max(4, max(len(f"#{c.id}") for c in commits))
+    repo_w = min(18, max(4, max(len(c.repo) for c in commits)))
+    header = (
+        f"{'ID':<{id_w}}  {'Date':<16}  {'Repo':<{repo_w}}  {'Status':<8}  {'Runs':>4}  Message"
+    )
+    click.echo(header)
+    click.echo("-" * len(header))
+    for item in commits:
+        repo_label = item.repo if len(item.repo) <= repo_w else f"{item.repo[: repo_w - 1]}…"
+        msg = _first_line(item.human_message or item.latest_draft)
+        click.echo(
+            f"{f'#{item.id}':<{id_w}}  {_fmt_timestamp(item.created_at):<16}  "
+            f"{repo_label:<{repo_w}}  {_commit_status(item):<8}  {item.run_count:>4}  {msg}"
+        )
+
+
+@evals_db_group.command("show")
+@click.argument("commit_id", type=int, required=False)
+@click.option("--diff", "show_diff", is_flag=True, help="Include the full diff.")
+@click.pass_context
+def db_show_cmd(ctx: click.Context, commit_id: int | None, show_diff: bool) -> None:
+    """Show details, drafts, and grades for a commit (defaults to the most recent)."""
+    detail = db_mod.inspect_commit_detail(_effective_db(ctx, _load_config()), commit_id)
+    if detail is None:
+        if commit_id is None:
+            click.echo("No commits found.", err=True)
+        else:
+            click.echo(f"gcllm: commit #{commit_id} not found.", err=True)
+        sys.exit(1)
+    _echo_commit_detail(detail, show_diff=show_diff)
 
 
 @evals_db_group.command("datasette")

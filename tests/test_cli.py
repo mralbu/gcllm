@@ -379,6 +379,118 @@ def test_evals_db_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert "1 commit(s), 1 run(s), and 0 grade(s)" in res.output
 
 
+def test_evals_db_log_and_show(tmp_path: Path) -> None:
+    db_file = tmp_path / "gcllm.db"
+    cli_runner = CliRunner()
+
+    # Missing database does not create the file.
+    res = cli_runner.invoke(cli.cli, ["--db", str(db_file), "evals", "db", "log"])
+    assert res.exit_code == 0, res.output
+    assert "No commits found." in res.output
+    assert not db_file.exists()
+
+    res = cli_runner.invoke(cli.cli, ["--db", str(db_file), "evals", "db", "show"])
+    assert res.exit_code == 1
+    assert "No commits found." in res.output
+    assert not db_file.exists()
+
+    with db.Database(db_file) as database:
+        c1 = database.insert_commit(
+            source="import",
+            repo="alpha",
+            sha="1111111aaa",
+            diff_stat="a.py | 1 +",
+            diff="+a = 1",
+            human_message="feat: add alpha",
+            created_at="2026-01-01T10:00:00+00:00",
+        )
+        c2 = database.insert_commit(
+            source="live",
+            repo="beta",
+            sha=None,
+            diff_stat="b.py | 1 +",
+            diff="+b = 2",
+            human_message=None,
+            created_at="2026-01-02T11:30:00+00:00",
+        )
+        assert c1 is not None
+        assert c2 is not None
+        r1 = database.insert_run(
+            commit_id=c1,
+            model="m1",
+            prompt_name="commit",
+            prompt_sha="abc12345",
+            draft="Bad draft.",
+            latency_ms=100,
+            outcome="eval",
+        )
+        database.upsert_grade(
+            run_id=r1,
+            grader="rule",
+            passed=False,
+            score=0.6,
+            details={"failures": ["trailing_period", "not_conventional"]},
+        )
+        database.upsert_grade(
+            run_id=r1, grader="human", passed=False, score=0.0, details={"note": "too vague"}
+        )
+        database.upsert_grade(
+            run_id=r1,
+            grader="judge:j1",
+            passed=False,
+            score=0.2,
+            details={"reason": "misses main change"},
+        )
+        database.insert_run(
+            commit_id=c2,
+            model="m2",
+            prompt_name="commit",
+            prompt_sha="abc12345",
+            draft="chore: aborted draft",
+            latency_ms=80,
+            outcome="aborted",
+        )
+
+    res = cli_runner.invoke(cli.cli, ["--db", str(db_file), "evals", "db", "log"])
+    assert res.exit_code == 0, res.output
+    assert f"#{c2}" in res.output
+    assert "aborted" in res.output
+    assert "chore: aborted draft" in res.output
+    assert f"#{c1}" in res.output
+    assert "feat: add alpha" in res.output
+    assert res.output.index(f"#{c2}") < res.output.index(f"#{c1}")
+
+    res = cli_runner.invoke(
+        cli.cli, ["--db", str(db_file), "evals", "db", "log", "--source", "import", "-n", "1"]
+    )
+    assert res.exit_code == 0, res.output
+    assert "feat: add alpha" in res.output
+    assert "chore: aborted draft" not in res.output
+
+    # `show` without an id shows the latest commit.
+    res = cli_runner.invoke(cli.cli, ["--db", str(db_file), "evals", "db", "show"])
+    assert res.exit_code == 0, res.output
+    assert f"commit:  #{c2} (live)" in res.output
+    assert "chore: aborted draft" in res.output
+    assert "+b = 2" not in res.output
+
+    # `show <id> --diff` prints runs, grades, and the diff.
+    res = cli_runner.invoke(
+        cli.cli, ["--db", str(db_file), "evals", "db", "show", str(c1), "--diff"]
+    )
+    assert res.exit_code == 0, res.output
+    assert f"commit:  #{c1} (import)" in res.output
+    assert "sha:     1111111" in res.output
+    assert "trailing_period, not_conventional" in res.output
+    assert "too vague" in res.output
+    assert "misses main change" in res.output
+    assert "+a = 1" in res.output
+
+    res = cli_runner.invoke(cli.cli, ["--db", str(db_file), "evals", "db", "show", "9999"])
+    assert res.exit_code == 1
+    assert "commit #9999 not found" in res.output
+
+
 def test_split_command_dry_run_abort_and_execute(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -431,3 +543,59 @@ def test_split_command_dry_run_abort_and_execute(
     assert git.head_sha(repo) != before
     with pytest.raises(git.GitError, match="working tree is clean"):
         git.working_tree_changes(repo)
+
+
+def test_draft_command_from_piped_stdin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    db_file = tmp_path / "gcllm.db"
+    seen: list[tuple[str, str]] = []
+
+    def fake_generate(diff_input: str, model: str, _prompt: runner.PromptSpec) -> runner.Generation:
+        seen.append((diff_input, model))
+        return runner.Generation(text="feat: add x", latency_ms=42)
+
+    monkeypatch.chdir(tmp_path)  # not a git repo
+    monkeypatch.setenv("GCLLM_CONFIG", str(tmp_path / "missing.toml"))
+    monkeypatch.setattr(runner, "generate_commit", fake_generate)
+
+    diff_text = "diff --git a/a.py b/a.py\n+x = 1\n"
+    res = CliRunner().invoke(
+        cli.cli, ["--db", str(db_file), "draft", "-m", "my-model"], input=diff_text
+    )
+    assert res.exit_code == 0, res.output
+    assert res.output == "feat: add x\n"
+    assert seen == [(diff_text, "my-model")]
+    assert not db_file.exists()
+
+    empty_res = CliRunner().invoke(cli.cli, ["draft"], input="   \n")
+    assert empty_res.exit_code == 1
+    assert "empty diff on stdin" in empty_res.output
+
+
+def test_draft_command_from_staged_changes_on_tty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo_with_commit(tmp_path / "repo")
+    (repo / "new.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "new.py"], check=True)
+    before = git.head_sha(repo)
+    db_file = tmp_path / "gcllm.db"
+    seen: list[str] = []
+
+    def fake_generate(
+        diff_input: str, _model: str, _prompt: runner.PromptSpec
+    ) -> runner.Generation:
+        seen.append(diff_input)
+        return runner.Generation(text="feat: add new module", latency_ms=55)
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GCLLM_CONFIG", str(tmp_path / "missing.toml"))
+    monkeypatch.setattr(cli, "_read_piped_stdin", lambda: None)
+    monkeypatch.setattr(runner, "generate_commit", fake_generate)
+
+    res = CliRunner().invoke(cli.cli, ["--db", str(db_file), "draft"])
+    assert res.exit_code == 0, res.output
+    assert res.output == "feat: add new module\n"
+    assert len(seen) == 1
+    assert "new.py" in seen[0]
+    assert git.head_sha(repo) == before
+    assert not db_file.exists()

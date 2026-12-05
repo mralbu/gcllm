@@ -13,6 +13,7 @@ MIN_PROMPT_TOKENS = 200  # below this a model cannot see enough of a change to d
 MIN_SAMPLE_TOKENS = 64  # shorter measurements are mostly noise
 MIN_REPLY_SAMPLE = 8
 WEIGHT = 0.5  # of a new measurement against what was known
+MARGIN = 0.9  # of the time is planned for: the machine may be busier than when it was measured
 SAMPLE_LINES = 24  # of the made-up diff used to measure a model: about 400 tokens
 
 
@@ -104,7 +105,7 @@ def prompt_tokens(max_seconds: float, speed: Speed, cold: bool = False) -> int |
     """
     if max_seconds <= 0:
         return None
-    left = max_seconds - OVERHEAD_S - REPLY_TOKENS / speed.gen_tps
+    left = max_seconds * MARGIN - OVERHEAD_S - REPLY_TOKENS / speed.gen_tps
     if cold:
         left -= speed.start_s
     return max(round(left * speed.prompt_tps), MIN_PROMPT_TOKENS)

@@ -25,10 +25,12 @@ def test_no_limit_means_no_budget() -> None:
 
 def test_the_budget_is_what_is_left_after_overhead_and_writing() -> None:
     known = Speed(prompt_tps=400, gen_tps=32, start_s=1.0)
-    # 2 s, less 0.2 s of overhead and 0.5 s to write 16 tokens, at 400 tokens a second.
-    assert speed.prompt_tokens(2.0, known) == 520
+    # Nine tenths of 2 s, less 0.2 s of overhead and 0.5 s to write 16 tokens, at 400 tokens
+    # a second.
+    assert speed.prompt_tokens(2.0, known) == 440
     assert speed.prompt_tokens(2.0, known, cold=True) == speed.MIN_PROMPT_TOKENS
-    assert speed.prompt_tokens(3.0, known, cold=True) == 520
+    assert speed.prompt_tokens(4.0, known, cold=True) == 760
+    assert speed.prompt_tokens(4.0, known) == 1160
 
 
 @given(SPEEDS, SECONDS, SECONDS)

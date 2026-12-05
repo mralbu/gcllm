@@ -61,6 +61,7 @@ Settings resolve in order: **CLI flag → env var → `config.toml` → default*
 ```sh
 gcllm config path             # ~/.config/gcllm/config.toml (or $GCLLM_CONFIG)
 gcllm config show             # effective values and their source (default / config / env)
+gcllm config init [--prompts] [-y]  # create/reset config.toml (optionally copy editable prompts)
 gcllm config edit             # create starter config.toml if missing, open $EDITOR, validate
 gcllm config prompt [NAME]    # print active prompt, `commit`, `judge`, `split`, or a file path
 ```

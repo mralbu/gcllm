@@ -58,6 +58,27 @@ def test_ensure_file_creates_valid_starter(tmp_path: Path) -> None:
     assert '# judge_model = "gemini/gemini-flash-latest"' in text
     assert '# judge_prompt = "judge"' in text
 
+    target.write_text('model = "custom"\n', encoding="utf-8")
+    config.ensure_file(target)
+    assert target.read_text(encoding="utf-8") == 'model = "custom"\n'
+    config.ensure_file(target, overwrite=True)
+    assert target.read_text(encoding="utf-8") == config.STARTER_TOML
+
+
+def test_init_prompts_copies_builtins_and_wires_starter_toml(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "gcllm" / "config.toml"
+    paths = config.init_prompts(cfg_file.parent)
+    assert set(paths) == {"prompt", "split_prompt", "judge_prompt"}
+    for dest in paths.values():
+        assert dest.is_file()
+        assert dest.parent == cfg_file.parent / "prompts"
+
+    config.ensure_file(cfg_file, overwrite=True, prompt_paths=paths)
+    loaded = config.load(cfg_file)
+    assert loaded.prompt == config.Setting(str(paths["prompt"]), "config")
+    assert loaded.split_prompt == config.Setting(str(paths["split_prompt"]), "config")
+    assert loaded.judge_prompt == config.Setting(str(paths["judge_prompt"]), "config")
+
 
 @given(
     alias=st.sampled_from(sorted(config.ACTION_ALIASES)),

@@ -1,5 +1,6 @@
 """Optional TOML configuration with CLI -> env -> config.toml -> default precedence."""
 
+import json
 import os
 import tomllib
 from dataclasses import dataclass
@@ -31,6 +32,12 @@ STARTER_TOML = f"""\
 # judge_prompt = "judge"
 # db = "~/.local/share/gcllm/gcllm.db"
 """
+
+BUILTIN_PROMPTS: tuple[tuple[str, str], ...] = (
+    ("prompt", "commit"),
+    ("split_prompt", "split"),
+    ("judge_prompt", "judge"),
+)
 
 VALID_KEYS = frozenset(
     {"model", "prompt", "split_prompt", "default_action", "judge_model", "judge_prompt", "db"}
@@ -126,10 +133,53 @@ def load(path: Path | None = None) -> Config:
     )
 
 
-def ensure_file(path: Path | None = None) -> Path:
-    """Create `config.toml` with the commented starter template if it does not exist."""
+def starter_toml(prompt_paths: dict[str, Path] | None = None) -> str:
+    """Render `config.toml`, optionally wiring prompt keys to local Markdown files."""
+    if not prompt_paths:
+        return STARTER_TOML
+
+    def _line(key: str, default_name: str) -> str:
+        target = prompt_paths.get(key)
+        if target is None:
+            return f'# {key} = "{default_name}"'
+        return f"{key} = {json.dumps(str(target))}"
+
+    return (
+        "# gcllm configuration (CLI flags and GCLLM_* env vars override these).\n"
+        "# Uncomment any line to override its default.\n"
+        f'# model = "{runner.DEFAULT_MODEL}"\n'
+        f"{_line('prompt', 'commit')}\n"
+        f"{_line('split_prompt', 'split')}\n"
+        f'# default_action = "{DEFAULT_ACTION}"  # y/yes, e/edit, n/no, a/abort\n'
+        f'# judge_model = "{runner.DEFAULT_JUDGE_MODEL}"\n'
+        f"{_line('judge_prompt', 'judge')}\n"
+        '# db = "~/.local/share/gcllm/gcllm.db"\n'
+    )
+
+
+def init_prompts(config_dir: Path, *, overwrite: bool = False) -> dict[str, Path]:
+    """Copy built-in prompts into `config_dir/prompts/` and return `{config_key: path}`."""
+    prompts_dir = config_dir / "prompts"
+    prompts_dir.mkdir(parents=True, exist_ok=True)
+    written: dict[str, Path] = {}
+    for config_key, prompt_name in BUILTIN_PROMPTS:
+        dest = prompts_dir / f"{prompt_name}.md"
+        if overwrite or not dest.exists():
+            text = runner.load_prompt(prompt_name).text
+            dest.write_text(f"{text}\n", encoding="utf-8")
+        written[config_key] = dest
+    return written
+
+
+def ensure_file(
+    path: Path | None = None,
+    *,
+    overwrite: bool = False,
+    prompt_paths: dict[str, Path] | None = None,
+) -> Path:
+    """Write the starter `config.toml` if missing, or reset it when `overwrite=True`."""
     target = path or config_path()
-    if not target.exists():
+    if overwrite or not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(STARTER_TOML, encoding="utf-8")
+        target.write_text(starter_toml(prompt_paths), encoding="utf-8")
     return target

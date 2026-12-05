@@ -105,6 +105,75 @@ def test_config_path_show_and_edit(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert "atomic git commits" in res.output
 
 
+def test_config_init_create_abort_and_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_file = tmp_path / "nested" / "config.toml"
+    monkeypatch.setenv("GCLLM_CONFIG", str(cfg_file))
+    cli_runner = CliRunner()
+
+    # Creates starter file when missing without prompting.
+    res = cli_runner.invoke(cli.cli, ["config", "init"])
+    assert res.exit_code == 0, res.output
+    assert f"Created {cfg_file}" in res.output
+    assert cfg_file.is_file()
+
+    # Declining confirmation leaves existing content intact.
+    cfg_file.write_text('model = "my-model"\n', encoding="utf-8")
+    res = cli_runner.invoke(cli.cli, ["config", "init"], input="\n")
+    assert res.exit_code == 0, res.output
+    assert "Aborted." in res.output
+    assert cfg_file.read_text(encoding="utf-8") == 'model = "my-model"\n'
+
+    # Confirming resets to starter template.
+    res = cli_runner.invoke(cli.cli, ["config", "init"], input="y\n")
+    assert res.exit_code == 0, res.output
+    assert f"Reset {cfg_file}" in res.output
+    assert 'model = "my-model"' not in cfg_file.read_text(encoding="utf-8")
+
+    # --yes skips confirmation.
+    cfg_file.write_text('model = "other"\n', encoding="utf-8")
+    res = cli_runner.invoke(cli.cli, ["config", "init", "--yes"])
+    assert res.exit_code == 0, res.output
+    assert f"Reset {cfg_file}" in res.output
+    assert 'model = "other"' not in cfg_file.read_text(encoding="utf-8")
+
+
+def test_config_init_with_prompts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg_file = tmp_path / "cfg" / "config.toml"
+    monkeypatch.setenv("GCLLM_CONFIG", str(cfg_file))
+    cli_runner = CliRunner()
+
+    res = cli_runner.invoke(cli.cli, ["config", "init", "--prompts"])
+    assert res.exit_code == 0, res.output
+    assert f"Created {cfg_file}" in res.output
+    prompts_dir = cfg_file.parent / "prompts"
+    commit_md = prompts_dir / "commit.md"
+    split_md = prompts_dir / "split.md"
+    judge_md = prompts_dir / "judge.md"
+    assert commit_md.is_file()
+    assert split_md.is_file()
+    assert judge_md.is_file()
+
+    # Active prompt now comes from the local file.
+    commit_md.write_text("Custom commit prompt.\n", encoding="utf-8")
+    res = cli_runner.invoke(cli.cli, ["config", "prompt"])
+    assert res.exit_code == 0, res.output
+    assert res.output.strip() == "Custom commit prompt."
+
+    # Re-running without --yes confirms and preserves custom edits on default No.
+    res = cli_runner.invoke(cli.cli, ["config", "init", "--prompts"], input="\n")
+    assert res.exit_code == 0, res.output
+    assert "Aborted." in res.output
+    assert commit_md.read_text(encoding="utf-8") == "Custom commit prompt.\n"
+
+    # Confirming resets both config.toml and the prompt copies.
+    res = cli_runner.invoke(cli.cli, ["config", "init", "--prompts"], input="y\n")
+    assert res.exit_code == 0, res.output
+    assert f"Reset {cfg_file}" in res.output
+    assert "Conventional Commits" in commit_md.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("user_input", ["\n", "n\n", "a\n"])
 def test_live_commit_abort_and_default_no(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, user_input: str

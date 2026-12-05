@@ -12,7 +12,10 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Typing :: Typed",
 ]
-dependencies = ["click>=8.3"]
+dependencies = [
+    "click>=8.3",
+    "tomli-w>=1.2.0",
+]
 
 [project.scripts]
 gcllm = "gcllm.cli:main"
@@ -68,6 +71,7 @@ ignore = ["S101"]
 # These modules run fixed argument lists (git, and gcllm's own server) without a shell.
 "src/gcllm/gitops.py" = ["S603"]
 "src/gcllm/backends/local.py" = ["S603"]
+"src/gcllm/harbor.py" = ["S603", "S607"]  # runs the task's own setup script with `sh`
 "tests/*" = ["S603", "S607"]
 
 [tool.ruff.lint.mccabe]

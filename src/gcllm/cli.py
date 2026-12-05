@@ -10,7 +10,7 @@ import click
 from click.shell_completion import get_completion_class
 
 from . import config as config_module
-from . import daemon, gitops, importer, logs, models, paths, session
+from . import daemon, gitops, harbor, importer, logs, models, paths, session
 from . import judge as judge_module
 from .backends import Backend, BackendError, create
 from .backends.local import LocalBackend
@@ -315,6 +315,53 @@ def judge_command(
     except ERRORS as err:
         raise click.ClickException(str(err)) from err
     click.echo(f"labelled {labelled}, failed {failed}, already labelled {skipped}")
+
+
+@cli.group(name="export")
+def export_group() -> None:
+    """Export the log as a dataset."""
+
+
+@export_group.command(name="harbor")
+@click.argument("out", type=click.Path(file_okay=False, path_type=Path))
+@click.option("--org", default="gcllm", show_default=True, help="Organization in task names.")
+@click.option("--repo", "repos", multiple=True, help="Only this repository (repeatable).")
+@click.option("--exclude-repo", "exclude_repos", multiple=True, help="Not this repository.")
+@click.option("--source", type=click.Choice(["gcllm", "history"]), help="Only this source.")
+@click.option("--min-score", type=float, help="Only changes whose message scored at least this.")
+@click.option("--allow-secrets", is_flag=True, help="Keep changes that may hold a credential.")
+@click.option("--no-judge", is_flag=True, help="Grade tasks by the deterministic checks only.")
+@click.option(
+    "--rubric",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Rubric for the tasks' judge (default: the built-in commit rubric).",
+)
+def export_harbor(
+    out: Path,
+    org: str,
+    repos: tuple[str, ...],
+    exclude_repos: tuple[str, ...],
+    source: str | None,
+    min_score: float | None,
+    allow_secrets: bool,
+    no_judge: bool,
+    rubric: Path | None,
+) -> None:
+    """Write a Harbor dataset to OUT: one task per committed change.
+
+    Each task rebuilds the files the change touched, stages the change, and asks an agent to
+    commit it. Run it with `harbor run -p OUT -a AGENT -m MODEL`.
+    """
+    options = harbor.Options(
+        org, repos, exclude_repos, source, min_score, allow_secrets, judge=not no_judge
+    )
+    try:
+        report = harbor.export(Store(), out, judge_module.load_rubric(rubric), options)
+    except ERRORS as err:
+        raise click.ClickException(str(err)) from err
+    for reason, count in sorted(report.skipped.items()):
+        info(f"skipped {count}: {reason}")
+    click.echo(f"exported {len(report.exported)} task(s) to {out}")
 
 
 @cli.group(name="logs")

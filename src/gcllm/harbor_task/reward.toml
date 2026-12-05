@@ -1,0 +1,5 @@
+# The task's reward: mostly the judge's opinion of the message, partly its form.
+[[reward]]
+name = "reward"
+aggregation = "weighted-mean"
+weights = { checks = 1.0, judge = 3.0 }

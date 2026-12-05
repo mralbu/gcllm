@@ -210,9 +210,9 @@ def test_set_value_refuses_what_would_not_load(key: str, value: str, problem: st
 
 
 def test_the_prompt_follows_the_model_unless_one_is_set() -> None:
-    assert config.GenerationConfig().prompt_name == "commit-v1"
-    assert config.GenerationConfig(model="qwen3-1.7b").prompt_name == "commit-v2"
-    assert config.GenerationConfig(model="/some/other.gguf").prompt_name == "commit-v2"
+    assert config.GenerationConfig().prompt_name == "conventional-v1"
+    assert config.GenerationConfig(model="qwen3-1.7b").prompt_name == "conventional-v2"
+    assert config.GenerationConfig(model="/some/other.gguf").prompt_name == "conventional-v2"
     assert config.GenerationConfig(model="qwen3-1.7b", prompt="commit-v1").prompt_name == (
         "commit-v1"
     )

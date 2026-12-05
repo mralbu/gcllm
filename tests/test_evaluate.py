@@ -13,7 +13,7 @@ from gcllm.store import Store
 from .conftest import FakeBackend, run_git
 
 SETTINGS = GenerationConfig()
-FAKE = evaluate.Variant("fake-model", "commit-v1", 0.0)
+FAKE = evaluate.Variant("fake-model", "conventional-v1", 0.0)
 
 
 @pytest.fixture
@@ -45,9 +45,9 @@ def test_every_committed_change_gets_a_candidate(store: Store) -> None:
     assert made.seq == ref.seq + 1
     assert made.turn_id != ref.turn_id
     assert made.params["model_id"] == "fake-model"
-    assert (made.prompt_version, made.params["max_seconds"]) == ("commit-v1", 0.0)
+    assert (made.prompt_version, made.params["max_seconds"]) == ("conventional-v1", 0.0)
     assert backend.requests[1].user == ref.prompt
-    assert backend.requests[1].system == prompt.load("commit-v1")[1]
+    assert backend.requests[1].system == prompt.load("conventional-v1")[1]
 
 
 def test_a_change_is_evaluated_once_per_model(store: Store) -> None:

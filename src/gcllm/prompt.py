@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 
+from . import paths
 from .backends import Budget
 from .gitops import Change, FileChange
 
@@ -33,6 +34,18 @@ PREFIX = re.compile(
     re.IGNORECASE,
 )
 CONVENTIONAL = re.compile(r"^\S+:(\s|$)")  # feat: ..., fix(ci): ..., docs/readme: ...
+# The types of Conventional Commits (https://www.conventionalcommits.org) and of the Angular
+# convention it comes from.
+TYPES = ("feat", "fix", "docs", "test", "refactor", "perf", "build", "ci", "style", "chore")
+TYPED = re.compile(rf"^({'|'.join((*TYPES, 'revert'))})(\([^()]*\))?(!?):\s*", re.IGNORECASE)
+# A type that lost its colon ("feat add the export"), which the smallest model writes now and
+# then. Only the types that cannot start a plain subject: "Fix typo" and "Test the parser" can.
+BARE_TYPE = re.compile(r"^(feat|perf|chore|ci) (?=[a-z])")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+class PromptError(LookupError):
+    """A prompt of the user's cannot be named, found or created as asked."""
 
 
 @dataclass(frozen=True)
@@ -55,21 +68,53 @@ def versions() -> list[str]:
     return sorted(name.removesuffix(".md") for name in names if name.endswith(".md"))
 
 
+def own() -> list[str]:
+    """The prompts the user wrote: the Markdown files of `paths.prompts_dir()`."""
+    folder = paths.prompts_dir()
+    return sorted(p.stem for p in folder.glob("*.md")) if folder.is_dir() else []
+
+
+def own_path(name: str) -> Path:
+    """Where the user's prompt `name` is, or would be."""
+    if not NAME.fullmatch(name):
+        raise PromptError(f"{name!r} is not a name for a prompt: use letters, digits, - . and _")
+    if name in versions():
+        raise PromptError(
+            f"{name} is one of gcllm's own prompts: give yours another name "
+            f"(`--from {name}` starts it as a copy)"
+        )
+    return paths.prompts_dir() / f"{name}.md"
+
+
 def load(name: str = DEFAULT_VERSION) -> tuple[str, str]:
     """A system prompt and the version it is logged under.
 
-    `name` is one of `versions()`, or the path of a Markdown file of your own: that one is
-    logged as its name and a hash of its text, so an edited prompt is a new version.
+    `name` is one of `versions()`, one of the user's `own()` prompts, or the path of a
+    Markdown file. A prompt that is not gcllm's is logged as its name and a hash of its text,
+    so an edited prompt is a new version.
     """
     if name in versions():
         text = files("gcllm").joinpath("prompts", f"{name}.md").read_text(encoding="utf-8")
         return name, text.strip()
-    path = Path(name).expanduser()
+    path = paths.prompts_dir() / f"{name}.md" if name in own() else Path(name).expanduser()
     if path.suffix == ".md" and path.is_file():
         text = path.read_text(encoding="utf-8").strip()
+        if not text:
+            raise PromptError(f"the prompt {path} is empty")
         return f"{path.stem}@{hashlib.sha256(text.encode()).hexdigest()[:8]}", text
-    known = ", ".join(versions())
-    raise LookupError(f"unknown prompt {name!r}: use one of {known}, or the path of a .md file")
+    known = ", ".join([*versions(), *own()])
+    raise PromptError(f"unknown prompt {name!r}: use one of {known}, or the path of a .md file")
+
+
+def create(name: str, source: str) -> tuple[Path, bool]:
+    """The file of the user's prompt `name`, started as a copy of `source` if it is new."""
+    path = own_path(name)
+    if path.exists():
+        return path, False
+    text = load(source)[1]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text + "\n", encoding="utf-8")
+    return path, True
 
 
 def split_files(diff: str) -> list[str]:
@@ -254,9 +299,29 @@ def shorten(user: str) -> str:
     return intro + "\n".join(listed) + DIFF_START + cut + tail
 
 
+def _typed(subject: str) -> str | None:
+    """A subject that starts with a Conventional Commits type, in the usual lower case."""
+    subject = BARE_TYPE.sub(r"\1: ", subject)
+    found = TYPED.match(subject)
+    if not found:
+        return None
+    summary = subject[found.end() :]
+    first = summary.split(" ", 1)[0]
+    if first.istitle() and first.isalpha():  # "Add", not "README" or "GoReleaser"
+        summary = summary[0].lower() + summary[1:]
+    return f"{found[1].lower()}{found[2] or ''}{found[3]}: {summary}".rstrip()
+
+
 def _subject(line: str) -> str:
-    """The subject line without the wrappers small models put around it."""
+    """The subject line without the wrappers small models put around it.
+
+    Its case follows its form: `type: summary` is lower case, as in Conventional Commits,
+    and a plain subject starts with a capital.
+    """
     subject = PREFIX.sub("", line).strip().strip("`\"'").strip().removesuffix(".")
+    typed = _typed(subject)
+    if typed is not None:
+        return typed
     if subject[:1].islower() and not CONVENTIONAL.match(subject):
         subject = subject[0].upper() + subject[1:]
     return subject

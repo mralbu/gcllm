@@ -13,10 +13,10 @@ $ gcllm
   Generating commit message...
 
 Response (1.2 s):
-Add a retry to the model download
+feat: add a retry to the model download
 
 Commit with this message? [y]es / [e]dit / [r]egenerate / [n]o: y
-[3f2a91c] Add a retry to the model download
+[3f2a91c] feat: add a retry to the model download
 ```
 
 Nothing leaves the machine: the model, the log and the judge are all local unless you point
@@ -45,7 +45,7 @@ gcllm is meant for machines without a GPU. Measured on a 4-core x86 virtual mach
 
 | | Model | On disk | Own memory | Resident | Time |
 |---|---|---|---|---|---|
-| Commit messages | Qwen3 0.6B (Q8) | 0.64 GB | 1.0 GB | 1.65 GB | 0.5 to 1.9 s per message with the server running |
+| Commit messages | Qwen3 0.6B (Q8) | 0.64 GB | 1.0 GB | 1.65 GB | 0.6 to 1.8 s per message with the server running |
 | Judge | Qwen3 4B (Q4_K_M) | 2.5 GB | 3.3 GB | 5.7 GB | about 25 s per message |
 
 "Own memory" is what the server allocates and the system cannot take back while it runs.
@@ -75,8 +75,8 @@ What that bought here, on eleven real commits of 1 to 21 files:
 
 | | Time, from typing `gcllm` to the message |
 |---|---|
-| Server running | 0.5 to 1.9 s (median 1.6 s) |
-| Server stopped, model file still in the system's cache | 1.4 to 1.8 s (median 1.7 s) |
+| Server running | 0.6 to 1.8 s (median 1.6 s) |
+| Server stopped, model file still in the system's cache | 1.6 to 1.9 s (median 1.7 s) |
 | Very first use | 4.3 s, of which 2.3 s measure the machine |
 | Server stopped, model file not in the cache (after a reboot) | several seconds more, to read 0.64 GB from disk |
 
@@ -106,6 +106,7 @@ not to `--reasoning`, which takes about ten times longer whatever the diff.
 | `gcllm --yes` / `--dry-run` | Commit without asking / only print the message |
 | `gcllm --reasoning` | Let the model think first (about ten times slower) |
 | `gcllm config show` / `set KEY VALUE` / `edit` / `path` | See and change the settings |
+| `gcllm prompts list` / `show [NAME]` / `edit NAME` | The instructions the model gets, and writing your own |
 | `gcllm models list` / `pull [NAME]` | The local models, and downloading one |
 | `gcllm stop` | Stop the model server now |
 | `gcllm logs list` / `show ID` / `stats` | Inspect the log |
@@ -144,9 +145,64 @@ gcllm config set generation.backend openai                 # for good
 gcllm config set generation.base_url http://127.0.0.1:8080/v1
 ```
 
-The prompt is a setting too: `generation.prompt` is `commit-v1`, `commit-v2`, or the path of a
-Markdown file with your own instructions. Left empty, it follows the model: `commit-v1` for
-`qwen3-0.6b` and `commit-v2` for everything else, as the benchmark below suggests.
+## Prompts
+
+What a message looks like is decided by the prompt: the instructions the model gets before the
+change. It is a setting, `generation.prompt`, and you can write your own.
+
+By default messages follow [Conventional Commits](https://www.conventionalcommits.org):
+`type: summary`, where the type says what kind of change it is.
+
+| Type | The change |
+|---|---|
+| `feat` | adds a feature |
+| `fix` | corrects a bug |
+| `docs` | touches documentation only |
+| `test` | touches tests only |
+| `refactor` | restructures code that behaves the same |
+| `perf` | makes code faster |
+| `build` | is about dependencies or the build system |
+| `ci` | is about continuous integration |
+| `style` | is formatting only |
+| `chore` | is anything else |
+
+The summary is one imperative phrase in lower case, the whole line at most 72 characters,
+without a period. gcllm puts the case right itself (`Feat: Add x` becomes `feat: add x`). The
+default asks for no scope (`fix(ci):`), no `!` for a breaking change and no body: a model
+this small guesses them. Add them when you edit the message (`e`), or ask for them in a prompt
+of your own and measure what you get.
+
+```console
+$ gcllm prompts list
+commit-v1          built in
+commit-v2          built in
+conventional-v1    built in  in use (the default for this model)
+conventional-v2    built in
+$ gcllm prompts show                      # the text of the one in use
+$ gcllm prompts edit team --use           # write your own, starting from the one in use
+$ gcllm config set generation.prompt commit-v2
+$ gcllm --prompt commit-v2                # for one commit
+```
+
+| Prompt | Messages | For |
+|---|---|---|
+| `conventional-v1` | `feat: add a retry to the model download` | `qwen3-0.6b`: it names example verbs, which the smallest model needs |
+| `conventional-v2` | the same | every other model: larger ones take the example verbs for types (`add: ...`) |
+| `commit-v1`, `commit-v2` | `Add a retry to the model download` | the same pair, for repositories without types |
+
+Left empty, `generation.prompt` follows the model. Your own prompts are Markdown files in
+`~/.config/gcllm/prompts/`: `gcllm prompts edit NAME` creates one as a copy of the prompt in
+use (or of `--from OTHER`) and opens it in your editor; `generation.prompt` then takes its
+name. The path of any other `.md` file works too. A prompt holds the instructions only: gcllm
+adds the list of files and the diff.
+
+A prompt of yours is logged as `NAME@hash`, a new one every time you edit it, so the evals keep
+the messages of each wording apart: `gcllm evals run --prompt team`, then
+`gcllm evals label` and `gcllm evals report`, tell you whether an edit helped. That is worth
+doing: models this small follow short, plain instructions, repeat examples word for word, and
+change their answers with the wording more than one would expect (the two wordings that ship
+were the best of seven tried on the commits [below](#what-the-benchmark-says)). The server
+remembers the prompt while it runs, so a long one costs time only on the first message.
 
 ## The log
 
@@ -217,21 +273,25 @@ of reading), each candidate graded by Qwen3 4B against the message that was real
 | Model | Prompt | Time limit | Score | Accurate | Same change | Specific | Median time |
 |---|---|---|---|---|---|---|---|
 | Qwen3 1.7B | `commit-v2` | none | 0.87 | 1.00 | 0.75 | 0.83 | 5.8 s |
+| Qwen3 1.7B | `conventional-v2` | none | 0.72 | 0.75 | 0.67 | 0.75 | 5.3 s |
 | Qwen3 0.6B | `commit-v1` | 4 s | 0.68 | 0.67 | 0.75 | 0.58 | 2.4 s |
 | Qwen3 0.6B | `commit-v1` | none | 0.67 | 0.67 | 0.67 | 0.67 | 3.0 s |
 | Qwen3 1.7B | `commit-v2` | 4 s | 0.57 | 0.67 | 0.42 | 0.67 | 2.7 s |
+| Qwen3 0.6B | `conventional-v1` | none | 0.53 | 0.50 | 0.50 | 0.67 | 3.0 s |
 | Qwen3 1.7B | `commit-v2` | 2 s | 0.48 | 0.67 | 0.25 | 0.58 | 1.3 s |
 | Qwen3 0.6B | `commit-v2` | none | 0.45 | 0.58 | 0.25 | 0.58 | 3.1 s |
 | Qwen3 0.6B | `commit-v2` | 2 s | 0.43 | 0.50 | 0.33 | 0.50 | 1.5 s |
-| **Qwen3 0.6B** | **`commit-v1`** | **2 s (the default)** | **0.40** | 0.42 | 0.33 | 0.50 | 1.8 s |
+| Qwen3 1.7B | `conventional-v2` | 2 s | 0.42 | 0.50 | 0.25 | 0.58 | 1.4 s |
+| Qwen3 0.6B | `commit-v1` | 2 s | 0.40 | 0.42 | 0.33 | 0.50 | 1.8 s |
+| **Qwen3 0.6B** | **`conventional-v1`** | **2 s (the default)** | **0.35** | 0.33 | 0.25 | 0.58 | 1.5 s |
 
 Time is the model's alone, without starting `gcllm`. What it shows:
 
-- **Two seconds cost quality on large commits.** The default scored 0.35, 0.52 and 0.40 in
-  three runs that differed in how much of the limit was used (1.3, 2.0 and 1.8 s); without a
-  limit the same model and prompt score 0.67. The model describes what it read, and in two
-  seconds it reads the file list and the first few hundred tokens of a diff. Commits that fit
-  in the time lose nothing.
+- **Two seconds cost quality on large commits.** With `commit-v1` the small model scored 0.35,
+  0.52 and 0.40 in three runs that differed in how much of the limit was used (1.3, 2.0 and
+  1.8 s); without a limit the same model and prompt score 0.67. The model describes what it
+  read, and in two seconds it reads the file list and the first few hundred tokens of a diff.
+  Commits that fit in the time lose nothing.
 - **Four seconds buy it back** for the small model: 0.68, the same as no limit, in 2.4 s. (The
   rows with a limit were measured while the budget was still cautious, which is why their
   times are well under the limit; they would read a little more now.)
@@ -239,10 +299,20 @@ Time is the model's alone, without starting `gcllm`. What it shows:
   about 6 s a message here. Under a limit it is slower at reading, sees less, and loses.
 - **The prompt has to suit the model.** `commit-v1` names example verbs, which the 0.6B model
   needs (0.67 against 0.45 with `commit-v2`) and the 1.7B model copies (0.07 in an earlier
-  run). That is why the default prompt follows the model.
+  run). The same holds for the two `conventional` prompts. That is why the default prompt
+  follows the model.
+- **A type costs a little.** The `conventional` prompts score 0.05 to 0.15 below the plain
+  ones in the same conditions: the model has one more thing to get right, and the judge fails
+  a message whose type is wrong ("feat: fix ..."). The form holds: every message of the default
+  was `type: summary` here, and 46 of the 48 across the four rows. The type is less reliable.
+  It matched the one of the commit's author in 8 of 11 commits for the default and 9 of 11 for
+  the 1.7B model without a limit, but 9 of those 11 commits are `feat`, and `feat` is what the
+  models answer most: they tell `ci` and `docs` changes apart, and rarely say `fix`,
+  `refactor` or `chore`. Read the type before you accept; `gcllm config set generation.prompt
+  commit-v1` goes back to plain subjects.
 
 Twelve commits of one repository are a smoke test: a difference of 0.1 is noise, as the three
-runs of the default show. The hand-written messages score 0.92 on the other rubric, which is
+runs of `commit-v1` show. The hand-written messages score 0.92 on the other rubric, which is
 not comparable. Import a few hundred of your own commits before believing any of this for
 your work.
 
@@ -312,7 +382,7 @@ backend = "local"            # or "openai": any OpenAI-compatible server
 model = "qwen3-0.6b"         # a name from `gcllm models list`, or the path of a .gguf file
 base_url = "http://127.0.0.1:11434/v1"   # openai backend
 api_key_env = ""             # name of the environment variable holding the key, if any
-prompt = ""                  # commit-v1, commit-v2 or a .md file; empty: what suits the model
+prompt = ""                  # see `gcllm prompts list`; empty: what suits the model
 max_seconds = 2.0            # time a message may take; 0: no limit
 temperature = 0.7
 max_tokens = 64

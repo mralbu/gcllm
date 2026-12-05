@@ -21,7 +21,7 @@ class ModelSpec:
     url: str
     sha256: str
     size: int  # bytes
-    prompt: str = "commit-v2"  # the prompt version that suits it (see the README's benchmark)
+    prompt: str = "conventional-v2"  # the prompt that suits it (see the README's benchmark)
 
     @property
     def filename(self) -> str:
@@ -37,8 +37,8 @@ CATALOG = {
             "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
             639_446_688,
             # The smallest model does better with examples of first words, which larger
-            # models repeat ("Add Fix ...").
-            prompt="commit-v1",
+            # models take for types ("add: ...").
+            prompt="conventional-v1",
         ),
         ModelSpec(
             "qwen3-1.7b",

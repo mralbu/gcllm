@@ -27,6 +27,9 @@ list every option.
 | `config show` | Every setting with its value (valid TOML), where the files are, the model's state and measured speed |
 | `config set KEY VALUE` | Change one setting, e.g. `generation.model qwen3-1.7b`, `generation.max_seconds 3` |
 | `config edit` / `config path` | Open `config.toml` in the editor and check it / print where it is |
+| `prompts list` | gcllm's prompts and yours, and which one is in use |
+| `prompts show [NAME]` | Print a prompt (default: the one in use) |
+| `prompts edit NAME [--from OTHER] [--use]` | Open your prompt NAME in the editor, created as a copy of the one in use (or of OTHER); `--use` also selects it |
 | `models list` | The models gcllm can download, which are downloaded and which are in use |
 | `models pull [NAME]` | Download a model (default: the configured one; also happens on first use) |
 | `stop` | Stop the background model server, freeing its memory |
@@ -57,6 +60,10 @@ gcllm config show                              # settings, model, measured speed
 gcllm config set generation.model qwen3-1.7b   # a larger model for commit messages
 gcllm config set generation.max_seconds 3      # let a message take three seconds
 
+gcllm prompts show                             # the instructions the model gets
+gcllm prompts edit team --use                  # write your own, starting from those
+gcllm config set generation.prompt commit-v2   # plain subjects, without a type
+
 gcllm evals import ~/code/a ~/code/b -n 100    # start the log from commits you already wrote
 gcllm evals run --model qwen3-1.7b             # what would another model have written?
 gcllm evals run --prompt ./my-prompt.md        # ... or another prompt
@@ -79,8 +86,22 @@ anyway. `0` removes the limit. The limit applies to the local backend, not with 
 The first message after the server stopped also loads the model: `[server] idle_timeout`
 (default 1800 seconds) keeps it loaded between commits.
 
-`[generation] prompt` names the system prompt: `commit-v1`, `commit-v2`, or the path of a
-Markdown file of your own.
+## Prompts
+
+`[generation] prompt` names the instructions the model gets (the list of files and the diff are
+added by gcllm): one of the built-in prompts, one of yours, or the path of a Markdown file.
+Empty (the default), it follows the model.
+
+| Prompt | Messages |
+|---|---|
+| `conventional-v1` (default for `qwen3-0.6b`), `conventional-v2` (default for other models) | Conventional Commits, `type: summary`, with the types feat, fix, docs, test, refactor, perf, build, ci, style and chore; no scope, no body |
+| `commit-v1` (for `qwen3-0.6b`), `commit-v2` | A plain subject that starts with a capitalized verb: `Add a retry to the download` |
+
+Your own prompts are the Markdown files of `~/.config/gcllm/prompts/`, named by their file name
+without `.md`; a name cannot be that of a built-in prompt. They are logged as `NAME@hash`, a new
+version with every edit, so `evals run --prompt NAME` and `evals report` compare wordings.
+Whatever the prompt, a subject that starts with a Conventional Commits type is written in lower
+case (`Feat: Add x` becomes `feat: add x`) and any other subject starts with a capital.
 
 ## Evals
 

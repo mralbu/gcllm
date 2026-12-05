@@ -5,7 +5,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from gcllm import prompt
+from gcllm import paths, prompt
 from gcllm.gitops import Change, FileChange
 
 
@@ -213,6 +213,7 @@ def test_prompt_versions() -> None:
     assert (built.version, built.system) == ("commit-v2", prompt.load("commit-v2")[1])
     with pytest.raises(LookupError, match="unknown prompt 'nope': use one of commit-v1"):
         prompt.load("nope")
+    assert {"conventional-v1", "conventional-v2"} <= set(prompt.versions())
 
 
 def test_a_prompt_of_your_own_is_versioned_by_its_text(tmp_path: Path) -> None:
@@ -223,6 +224,118 @@ def test_a_prompt_of_your_own_is_versioned_by_its_text(tmp_path: Path) -> None:
     assert version.startswith("mine@")
     path.write_text("Describe the change in six words.\n")
     assert prompt.load(str(path))[0] not in (version, "mine")
+
+
+def own(name: str, text: str) -> Path:
+    path = paths.prompts_dir() / f"{name}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def test_your_prompts_are_found_by_name_in_the_config_directory() -> None:
+    assert prompt.own() == []
+    own("team", "Write the subject in French.\n")
+    own("notes", "x")
+    (paths.prompts_dir() / "README.txt").write_text("not a prompt")
+    assert prompt.own() == ["notes", "team"]
+    version, text = prompt.load("team")
+    assert text == "Write the subject in French."
+    assert re.fullmatch(r"team@[0-9a-f]{8}", version)
+    own("team", "Write the subject in German.\n")
+    assert prompt.load("team")[0] != version  # an edited prompt is another version
+    with pytest.raises(
+        prompt.PromptError, match=r"unknown prompt 'nope': .*commit-v2, .*notes, team"
+    ):
+        prompt.load("nope")
+    own("blank", "\n")
+    with pytest.raises(prompt.PromptError, match=r"blank\.md is empty"):
+        prompt.load("blank")
+
+
+def test_create_starts_a_prompt_as_a_copy_and_keeps_an_existing_one() -> None:
+    path, created = prompt.create("team", "commit-v2")
+    assert (path, created) == (paths.prompts_dir() / "team.md", True)
+    assert path.read_text() == prompt.load("commit-v2")[1] + "\n"
+    path.write_text("Mine.\n")
+    assert prompt.create("team", "commit-v1") == (path, False)
+    assert path.read_text() == "Mine.\n"
+    assert prompt.create("other", "team")[0].read_text() == "Mine.\n"
+    with pytest.raises(prompt.PromptError, match="unknown prompt 'nope'"):
+        prompt.create("third", "nope")
+    assert prompt.own() == ["other", "team"]
+
+
+@pytest.mark.parametrize("name", ["", "../escape", "a/b", ".hidden", "with space", "x.md/"])
+def test_a_prompt_name_cannot_leave_the_prompts_directory(name: str) -> None:
+    with pytest.raises(prompt.PromptError, match="is not a name for a prompt"):
+        prompt.own_path(name)
+
+
+def test_your_prompt_cannot_take_the_name_of_a_built_in_one() -> None:
+    with pytest.raises(prompt.PromptError, match="conventional-v1 is one of gcllm's own prompts"):
+        prompt.create("conventional-v1", "commit-v1")
+
+
+@given(st.from_regex(prompt.NAME, fullmatch=True))
+def test_a_valid_prompt_name_is_a_file_of_the_prompts_directory(name: str) -> None:
+    if name not in prompt.versions():
+        assert prompt.own_path(name).parent == paths.prompts_dir()
+        assert prompt.own_path(name).name == f"{name}.md"
+
+
+def test_the_conventional_prompts_name_every_type() -> None:
+    for name in ("conventional-v1", "conventional-v2"):
+        text = prompt.load(name)[1]
+        assert "Conventional Commits" in text
+        for kind in prompt.TYPES:
+            assert f"\n- {kind} " in text
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ("Feat: Add CSV export", "feat: add CSV export"),
+        ("fix(ci): Pin setup-uv to v7.", "fix(ci): pin setup-uv to v7"),
+        ("FEAT!: Drop Python 3.12", "feat!: drop Python 3.12"),
+        ("docs:Update README", "docs: update README"),
+        ("docs: README explains the limit", "docs: README explains the limit"),
+        ("ci: GoReleaser builds the binaries", "ci: GoReleaser builds the binaries"),
+        ("`chore: bump deps`", "chore: bump deps"),
+        ("add: new files", "add: new files"),  # not a type: left alone
+        ("feat add the contribution guide", "feat: add the contribution guide"),  # a lost colon
+        ("ci update setup-uv to v7", "ci: update setup-uv to v7"),
+        ("fix typo in the guide", "Fix typo in the guide"),  # a plain subject
+        ("test the parser with empty input", "Test the parser with empty input"),
+        ("Feat Flags for the beta", "Feat Flags for the beta"),
+        ("Fix typo in README", "Fix typo in README"),
+        ("fix typo: use the right word", "Fix typo: use the right word"),
+    ],
+)
+def test_parse_writes_conventional_subjects_in_lower_case(raw: str, message: str) -> None:
+    assert prompt.parse(raw).message == message
+
+
+@given(
+    st.sampled_from(prompt.TYPES).flatmap(
+        lambda kind: st.tuples(
+            st.just(kind),
+            st.sampled_from([kind, kind.upper(), kind.capitalize()]),
+        )
+    ),
+    st.sampled_from(["", "(cli)", "(a-b)"]),
+    st.sampled_from(["", "!"]),
+    st.from_regex(r"[A-Za-z][A-Za-z0-9 ,_-]{0,40}[A-Za-z0-9]", fullmatch=True),
+)
+def test_a_typed_subject_keeps_its_parts_and_parsing_it_again_changes_nothing(
+    kinds: tuple[str, str], scope: str, breaking: str, summary: str
+) -> None:
+    kind, written = kinds
+    message = prompt.parse(f"{written}{scope}{breaking}: {summary}").message
+    head, _, rest = message.partition(": ")
+    assert head == f"{kind}{scope}{breaking}"
+    assert rest.lower() == " ".join(summary.split()).lower() or rest.lower() == summary.lower()
+    assert prompt.parse(message).message == message
 
 
 def test_refit_cuts_a_logged_prompt_like_build_does() -> None:

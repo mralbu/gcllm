@@ -29,8 +29,8 @@ class GenerationConfig:
     top_p: float = 0.9
     max_tokens: int = 64
     reasoning_max_tokens: int = 768
-    # A prompt version (`gcllm.prompt.versions()`) or the path of a .md file. Empty: the one
-    # that suits the model.
+    # One of gcllm's prompts or of yours (`gcllm prompts list`), or the path of a .md file.
+    # Empty: the Conventional Commits prompt that suits the model.
     prompt: str = ""
     # Seconds a message may take. The diff shown to the model is cut to what this machine
     # reads in that time (the speed is measured as you use it). 0: no limit.

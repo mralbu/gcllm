@@ -1,4 +1,4 @@
-"""Command-line interface: the commit flow, and the groups for settings, models and logs."""
+"""Command-line interface: the commit flow, and the groups for settings, prompts and logs."""
 
 import json
 from dataclasses import asdict
@@ -11,6 +11,7 @@ from click.shell_completion import get_completion_class
 from . import cli_support as support
 from . import config as config_module
 from . import daemon, gitops, logs, models, paths, session, speed
+from . import prompt as prompt_module
 from .backends.local import LocalBackend
 from .cli_evals import evals
 from .cli_support import APP_NAME, BACKENDS, info, reported
@@ -199,6 +200,18 @@ def config_show() -> None:
         click.echo(config_module.dumps(config), nl=False)
 
 
+def _set(key: str, value: str) -> Path:
+    """Write one setting to config.toml, which is created if needed."""
+    path = paths.config_file()
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    made = config_module.set_value(text, key, value)
+    if key == "generation.prompt" and value:
+        prompt_module.load(value)  # refuse a prompt that does not exist
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(made, encoding="utf-8")
+    return path
+
+
 @config_group.command(name="set")
 @click.argument("key")
 @click.argument("value")
@@ -207,12 +220,8 @@ def config_set(key: str, value: str) -> None:
 
     The file is rewritten: comments you added by hand are not kept.
     """
-    path = paths.config_file()
     with reported():
-        text = path.read_text(encoding="utf-8") if path.exists() else ""
-        made = config_module.set_value(text, key, value)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(made, encoding="utf-8")
+        path = _set(key, value)
     info(f"{key} = {value} in {path}")
 
 
@@ -232,6 +241,62 @@ def config_edit() -> None:
 def config_path() -> None:
     """Print where config.toml is."""
     click.echo(paths.config_file())
+
+
+@cli.group(name="prompts")
+def prompts_group() -> None:
+    """See, write and choose the instructions the model gets.
+
+    A prompt says what a commit message should look like. gcllm ships a few; your own are
+    Markdown files in the `prompts` directory next to config.toml. Choose one with
+    `gcllm config set generation.prompt NAME`, or `--prompt NAME` for one commit.
+    """
+
+
+@prompts_group.command(name="list")
+def prompts_list() -> None:
+    """List gcllm's prompts and yours, and which one is in use."""
+    with reported():
+        gen = config_module.load().generation
+    kinds = [("built in", prompt_module.versions()), ("yours", prompt_module.own())]
+    for kind, names in kinds:
+        for name in names:
+            chosen = "" if gen.prompt else " (the default for this model)"
+            used = f"in use{chosen}" if name == gen.prompt_name else ""
+            click.echo(f"{name:<18} {kind:<9} {used}".rstrip())
+
+
+@prompts_group.command(name="show")
+@click.argument("name", required=False)
+def prompts_show(name: str | None) -> None:
+    """Print the prompt NAME (default: the one in use)."""
+    with reported():
+        click.echo(prompt_module.load(name or config_module.load().generation.prompt_name)[1])
+
+
+@prompts_group.command(name="edit")
+@click.argument("name")
+@click.option("--from", "source", help="Prompt a new one starts from (default: the one in use).")
+@click.option("--use", is_flag=True, help="Also make it the prompt for commit messages.")
+def prompts_edit(name: str, source: str | None, use: bool) -> None:
+    """Write or change your own prompt NAME, in your editor.
+
+    A new one starts as a copy of the prompt in use, or of the one `--from` names. An edited
+    prompt is logged as a new version (NAME@hash), so `gcllm evals report` keeps
+    the messages of each wording apart.
+    """
+    with reported():
+        gen = config_module.load().generation
+        path, created = prompt_module.create(name, source or gen.prompt_name)
+        if created:
+            info(f"Created {path}")
+        click.edit(filename=str(path))
+        version = prompt_module.load(name)[0]
+        if use:
+            _set("generation.prompt", name)
+    in_use = use or gen.prompt == name
+    hint = "" if in_use else f": use it with `gcllm config set generation.prompt {name}`"
+    info(f"{version}{' is in use' if in_use else hint}")
 
 
 @cli.group(name="models")

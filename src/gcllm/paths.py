@@ -17,6 +17,11 @@ def config_file() -> Path:
     return _xdg("XDG_CONFIG_HOME", ".config") / "config.toml"
 
 
+def prompts_dir() -> Path:
+    """The prompts the user wrote, one Markdown file each."""
+    return config_file().parent / "prompts"
+
+
 def cache_dir() -> Path:
     """Downloaded models, the server socket and its log: safe to delete."""
     return _xdg("XDG_CACHE_HOME", ".cache")

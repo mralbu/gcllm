@@ -6,7 +6,7 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from gcllm import cli_support, gitops, models, paths
+from gcllm import cli_support, gitops, models, paths, prompt
 from gcllm import config as config_module
 from gcllm.cli import APP_NAME, SHELLS, cli, skill_text
 from gcllm.store import Store
@@ -35,7 +35,7 @@ def test_completions(shell: str) -> None:
 
 def test_commands_are_grouped() -> None:
     top = invoke("--help")
-    for name in ("config", "models", "evals", "logs", "stop", "completions", "skill"):
+    for name in ("config", "prompts", "models", "evals", "logs", "stop", "completions", "skill"):
         assert f"\n  {name} " in top
     assert "\n  serve " not in top  # gcllm starts its server itself
     for name in ("import", "run", "label", "report", "export"):
@@ -145,7 +145,7 @@ def test_config_show_and_stop_without_a_model() -> None:
     assert "not created: these are the defaults" in shown
     assert "not downloaded: `gcllm models pull qwen3-0.6b`" in shown
     assert "# budget:  2 s allows a prompt of " in shown
-    assert "# prompt:  commit-v1 (the one that suits this model)" in shown
+    assert "# prompt:  conventional-v1 (the one that suits this model)" in shown
     assert config_module.parse(shown) == config_module.Config()  # the output is a valid file
     assert invoke("stop") == "The server was not running.\n"
 
@@ -180,6 +180,59 @@ def test_config_edit_creates_the_file_and_checks_it(monkeypatch: pytest.MonkeyPa
     assert config_module.load().server.n_ctx == 4096
     code, _, err = run("config", "edit")
     assert (code, err) == (1, "Error: [server] n_ctx must be int\n")
+
+
+def test_prompts_list_show_and_edit(monkeypatch: pytest.MonkeyPatch) -> None:
+    listed = invoke("prompts", "list").splitlines()
+    assert [line.split()[0] for line in listed] == prompt.versions()
+    assert "conventional-v1    built in  in use (the default for this model)" in listed
+    assert invoke("prompts", "show") == prompt.load("conventional-v1")[1] + "\n"
+    assert invoke("prompts", "show", "commit-v2") == prompt.load("commit-v2")[1] + "\n"
+    assert run("prompts", "show", "nope") == (1, "", run("prompts", "show", "nope")[2])
+
+    def editor(filename: str) -> None:
+        # A new prompt starts as a copy of the one in use.
+        assert Path(filename).read_text() == prompt.load("conventional-v1")[1] + "\n"
+        Path(filename).write_text("Write the subject in French.\n")
+
+    monkeypatch.setattr(click, "edit", editor)
+    code, out, err = run("prompts", "edit", "team")
+    version = prompt.load("team")[0]
+    assert (code, out) == (0, "")
+    assert err == (
+        f"Created {paths.prompts_dir() / 'team.md'}\n"
+        f"{version}: use it with `gcllm config set generation.prompt team`\n"
+    )
+    assert invoke("prompts", "list").splitlines()[-1] == "team               yours"
+    invoke("config", "set", "generation.prompt", "team")
+    assert invoke("prompts", "list").splitlines()[-1] == "team               yours     in use"
+    assert invoke("prompts", "show") == "Write the subject in French.\n"
+    assert "# prompt:  team\n" in invoke("config", "show")
+
+
+def test_prompts_edit_from_another_prompt_and_use_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr(click, "edit", lambda filename: seen.append(Path(filename).read_text()))
+    code, _, err = run("prompts", "edit", "plain", "--from", "commit-v2", "--use")
+    assert (code, seen) == (0, [prompt.load("commit-v2")[1] + "\n"])
+    assert err.endswith(f"{prompt.load('plain')[0]} is in use\n")
+    assert config_module.load().generation.prompt == "plain"
+    # Editing it again keeps its text, whatever --from says.
+    (paths.prompts_dir() / "plain.md").write_text("Mine.\n")
+    assert run("prompts", "edit", "plain", "--from", "commit-v1")[0] == 0
+    assert seen[-1] == "Mine.\n"
+    for name, problem in (("commit-v1", "one of gcllm's own prompts"), ("a/b", "not a name")):
+        code, _, err = run("prompts", "edit", name)
+        assert (code, problem in err) == (1, True)
+
+
+def test_config_set_refuses_a_prompt_that_does_not_exist() -> None:
+    code, _, err = run("config", "set", "generation.prompt", "nope")
+    assert (code, "unknown prompt 'nope'" in err) == (1, True)
+    assert not paths.config_file().exists()
+    invoke("config", "set", "generation.prompt", "commit-v2")
+    invoke("config", "set", "generation.prompt", "")  # back to the model's own
+    assert config_module.load().generation.prompt_name == "conventional-v1"
 
 
 def test_models_list_and_pull(monkeypatch: pytest.MonkeyPatch) -> None:

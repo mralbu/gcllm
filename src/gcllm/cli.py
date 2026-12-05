@@ -47,12 +47,14 @@ def _fmt_size(num_bytes: int) -> str:
     return f"{num_bytes} B"
 
 
-def _confirm_and_commit(root: Path, draft: str) -> git.CommitOutcome:
+def _confirm_and_commit(
+    root: Path, draft: str, *, default_action: str = config_mod.DEFAULT_ACTION
+) -> git.CommitOutcome:
     click.echo(f"\n{draft}\n")
     choice = click.prompt(
         "Commit? [y]es / [e]dit / [n]o / [a]bort",
         type=click.Choice(["y", "e", "n", "a"], case_sensitive=False),
-        default="n",
+        default=default_action,
         show_choices=False,
     ).lower()
     if choice in {"n", "a"}:
@@ -124,7 +126,7 @@ def cli(
         click.echo(f"gcllm: {err}", err=True)
         sys.exit(1)
 
-    outcome = _confirm_and_commit(root, gen.text)
+    outcome = _confirm_and_commit(root, gen.text, default_action=cfg.default_action.value)
     if not no_log:
         _log_live_outcome(
             _effective_db(ctx, cfg),
@@ -473,16 +475,17 @@ def config_show_cmd() -> None:
     cfg = _load_config()
     path = config_mod.config_path()
     status = "exists" if path.is_file() else "not created"
-    click.echo(f"config:       {path} ({status})")
+    click.echo(f"config:         {path} ({status})")
     rows = (
         ("model", cfg.model),
         ("prompt", cfg.prompt),
+        ("default_action", cfg.default_action),
         ("judge_model", cfg.judge_model),
         ("judge_prompt", cfg.judge_prompt),
         ("db", cfg.db),
     )
     for name, setting in rows:
-        click.echo(f"{name + ':':<14}{setting.value} ({setting.source})")
+        click.echo(f"{name + ':':<16}{setting.value} ({setting.source})")
 
 
 @config_group.command("edit")

@@ -27,8 +27,8 @@ gcllm --no-log                     # skip SQLite logging
 ```
 
 `gcllm` generates a draft, shows it and prompts you to **accept** (`y`), **edit** (`e`, via
-`git commit -e`), or **abort** (`n`/`a`, default `n`), and records whether you **accepted**,
-**edited**, or **aborted** the draft.
+`git commit -e`), or **abort** (`n`/`a`, default `n`, configurable via `default_action`), and
+records whether you **accepted**, **edited**, or **aborted** the draft.
 
 ## Eval & model-selection workflow
 
@@ -63,8 +63,10 @@ gcllm config edit             # create starter config.toml if missing, open $EDI
 gcllm config prompt [NAME]    # print active prompt, `commit`, `judge`, or a file path
 ```
 
-Supported `config.toml` keys: `model`, `prompt`, `judge_model`, `judge_prompt`, and `db`.
-Environment variables: `GCLLM_CONFIG`, `GCLLM_MODEL`, `GCLLM_JUDGE`, and `GCLLM_DB`.
+Supported `config.toml` keys: `model`, `prompt`, `default_action` (`y`/`yes`, `e`/`edit`, `n`/`no`,
+`a`/`abort`), `judge_model`, `judge_prompt`, and `db`.
+Environment variables: `GCLLM_CONFIG`, `GCLLM_MODEL`, `GCLLM_DEFAULT_ACTION`, `GCLLM_JUDGE`, and
+`GCLLM_DB`.
 
 ## Shell completions & agent skill
 

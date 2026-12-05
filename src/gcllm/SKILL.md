@@ -7,7 +7,7 @@ description: Draft git commit messages via `llm`, log outcomes to SQLite, and be
 
 ## Commands
 
-- `gcllm [-m MODEL] [-p PROMPT] [--no-log] [--db PATH]` — Draft a commit message for staged changes, prompt to accept (`y`), edit (`e`), or abort (`n`/`a`, default `n`), and log the outcome (`accepted`, `edited`, or `aborted`).
+- `gcllm [-m MODEL] [-p PROMPT] [--no-log] [--db PATH]` — Draft a commit message for staged changes, prompt to accept (`y`), edit (`e`), or abort (`n`/`a`, default `n`, configurable via `default_action`), and log the outcome (`accepted`, `edited`, or `aborted`).
 - `gcllm evals import [REPOS...] [--limit 100] [--author TEXT] [--all-authors]` — Import historical commits into SQLite.
 - `gcllm evals run -m MODEL [-p PROMPT] [--limit N]` — Evaluate `MODEL` on all commits not yet evaluated for `(MODEL, PROMPT)` and run deterministic Conventional Commits checks.
 - `gcllm evals review [-m MODEL] [--limit 25]` — Interactively hand-label drafts (`y`/`n` + note) for error analysis and judge calibration.
@@ -22,9 +22,10 @@ Note: `--db PATH` is a top-level option and must precede subcommands (e.g. `gcll
 
 ## Configuration & environment variables
 
-Settings resolve as CLI flag → env var → `config.toml` → default. Supported `config.toml` keys: `model`, `prompt`, `judge_model`, `judge_prompt`, `db`.
+Settings resolve as CLI flag → env var → `config.toml` → default. Supported `config.toml` keys: `model`, `prompt`, `default_action` (`y`/`yes`, `e`/`edit`, `n`/`no`, `a`/`abort`), `judge_model`, `judge_prompt`, `db`.
 
 - `GCLLM_CONFIG`: path to `config.toml` (default: `~/.config/gcllm/config.toml`).
 - `GCLLM_MODEL`: default model for `gcllm` (fallback: `gemini/gemini-flash-lite-latest`).
+- `GCLLM_DEFAULT_ACTION`: default commit prompt action (`y`/`yes`, `e`/`edit`, `n`/`no`, `a`/`abort`; fallback: `n`).
 - `GCLLM_JUDGE`: default model for `gcllm evals judge` (fallback: `gemini/gemini-flash-latest`).
 - `GCLLM_DB`: SQLite database path (default: `~/.local/share/gcllm/gcllm.db`).

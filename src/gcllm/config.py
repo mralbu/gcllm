@@ -8,17 +8,30 @@ from pathlib import Path
 from . import db as db_mod
 from . import runner
 
+DEFAULT_ACTION = "n"
+ACTION_ALIASES: dict[str, str] = {
+    "y": "y",
+    "yes": "y",
+    "e": "e",
+    "edit": "e",
+    "n": "n",
+    "no": "n",
+    "a": "a",
+    "abort": "a",
+}
+
 STARTER_TOML = f"""\
 # gcllm configuration (CLI flags and GCLLM_* env vars override these).
 # Uncomment any line to override its default.
 # model = "{runner.DEFAULT_MODEL}"
 # prompt = "commit"
+# default_action = "{DEFAULT_ACTION}"  # y/yes, e/edit, n/no, a/abort
 # judge_model = "{runner.DEFAULT_JUDGE_MODEL}"
 # judge_prompt = "judge"
 # db = "~/.local/share/gcllm/gcllm.db"
 """
 
-VALID_KEYS = frozenset({"model", "prompt", "judge_model", "judge_prompt", "db"})
+VALID_KEYS = frozenset({"model", "prompt", "default_action", "judge_model", "judge_prompt", "db"})
 
 
 class ConfigError(Exception):
@@ -35,6 +48,7 @@ class Setting:
 class Config:
     model: Setting
     prompt: Setting
+    default_action: Setting
     judge_model: Setting
     judge_prompt: Setting
     db: Setting
@@ -42,6 +56,16 @@ class Config:
     @property
     def db_path(self) -> Path:
         return Path(self.db.value).expanduser()
+
+
+def normalize_action(value: str) -> str:
+    """Normalize a commit prompt action (`y`/`yes`, `e`/`edit`, `n`/`no`, `a`/`abort`)."""
+    normalized = ACTION_ALIASES.get(value.strip().lower())
+    if normalized is None:
+        raise ConfigError(
+            f"invalid default_action {value!r}: expected one of y/yes, e/edit, n/no, a/abort"
+        )
+    return normalized
 
 
 def config_path() -> Path:
@@ -70,7 +94,7 @@ def read_file(path: Path | None = None) -> dict[str, str]:
     for key, val in raw.items():
         if not isinstance(val, str) or not val.strip():
             raise ConfigError(f"key {key!r} in {target} must be a non-empty string")
-        parsed[key] = val.strip()
+        parsed[key] = normalize_action(val) if key == "default_action" else val.strip()
     return parsed
 
 
@@ -86,9 +110,11 @@ def load(path: Path | None = None) -> Config:
     """Resolve effective settings from env vars, `config.toml`, and defaults."""
     file_data = read_file(path)
     default_db = str(db_mod.default_db_path())
+    action = _resolve("default_action", DEFAULT_ACTION, file_data, "GCLLM_DEFAULT_ACTION")
     return Config(
         model=_resolve("model", runner.DEFAULT_MODEL, file_data, "GCLLM_MODEL"),
         prompt=_resolve("prompt", "commit", file_data, None),
+        default_action=Setting(normalize_action(action.value), action.source),
         judge_model=_resolve("judge_model", runner.DEFAULT_JUDGE_MODEL, file_data, "GCLLM_JUDGE"),
         judge_prompt=_resolve("judge_prompt", "judge", file_data, None),
         db=_resolve("db", default_db, file_data, "GCLLM_DB"),

@@ -3,6 +3,8 @@
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from gcllm import config
 
@@ -50,5 +52,54 @@ def test_ensure_file_creates_valid_starter(tmp_path: Path) -> None:
     assert config.read_file(created) == {}
     text = created.read_text(encoding="utf-8")
     assert '# prompt = "commit"' in text
+    assert '# default_action = "n"' in text
     assert '# judge_model = "gemini/gemini-flash-latest"' in text
     assert '# judge_prompt = "judge"' in text
+
+
+@given(
+    alias=st.sampled_from(sorted(config.ACTION_ALIASES)),
+    pad_left=st.text(alphabet=" \t", max_size=3),
+    pad_right=st.text(alphabet=" \t", max_size=3),
+    upper=st.booleans(),
+)
+def test_normalize_action_accepts_all_aliases_case_and_whitespace_insensitively(
+    alias: str, pad_left: str, pad_right: str, upper: bool
+) -> None:
+    raw = f"{pad_left}{alias.upper() if upper else alias}{pad_right}"
+    result = config.normalize_action(raw)
+    assert result == config.ACTION_ALIASES[alias]
+    assert result in {"y", "e", "n", "a"}
+
+
+@given(
+    bad=st.text().filter(lambda s: s.strip().lower() not in config.ACTION_ALIASES),
+)
+def test_normalize_action_rejects_invalid_strings(bad: str) -> None:
+    with pytest.raises(config.ConfigError, match="invalid default_action"):
+        config.normalize_action(bad)
+
+
+def test_default_action_precedence_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_file = tmp_path / "config.toml"
+    monkeypatch.setenv("GCLLM_CONFIG", str(cfg_file))
+    monkeypatch.delenv("GCLLM_DEFAULT_ACTION", raising=False)
+
+    assert config.load().default_action == config.Setting("n", "default")
+
+    cfg_file.write_text('default_action = "edit"\n', encoding="utf-8")
+    assert config.load().default_action == config.Setting("e", "config")
+
+    monkeypatch.setenv("GCLLM_DEFAULT_ACTION", "YES")
+    assert config.load().default_action == config.Setting("y", "env")
+
+    monkeypatch.setenv("GCLLM_DEFAULT_ACTION", "invalid")
+    with pytest.raises(config.ConfigError, match="invalid default_action"):
+        config.load()
+
+    monkeypatch.delenv("GCLLM_DEFAULT_ACTION")
+    cfg_file.write_text('default_action = "maybe"\n', encoding="utf-8")
+    with pytest.raises(config.ConfigError, match="invalid default_action"):
+        config.read_file(cfg_file)

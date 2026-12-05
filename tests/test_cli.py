@@ -89,6 +89,7 @@ def test_config_path_show_and_edit(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     res = cli_runner.invoke(cli.cli, ["config", "show"])
     assert res.exit_code == 0, res.output
     assert "(exists)" in res.output
+    assert "default_action:" in res.output
     assert "(default)" in res.output
 
     res = cli_runner.invoke(cli.cli, ["config", "prompt"])
@@ -111,6 +112,8 @@ def test_live_commit_abort_and_default_no(
     db_file = tmp_path / "gcllm.db"
 
     monkeypatch.chdir(repo)
+    monkeypatch.setenv("GCLLM_CONFIG", str(tmp_path / "missing.toml"))
+    monkeypatch.delenv("GCLLM_DEFAULT_ACTION", raising=False)
     monkeypatch.setattr(
         runner,
         "generate_commit",
@@ -138,6 +141,8 @@ def test_live_commit_accept_commits_without_editor(
     db_file = tmp_path / "gcllm.db"
 
     monkeypatch.chdir(repo)
+    monkeypatch.setenv("GCLLM_CONFIG", str(tmp_path / "missing.toml"))
+    monkeypatch.delenv("GCLLM_DEFAULT_ACTION", raising=False)
     monkeypatch.setattr(
         runner,
         "generate_commit",
@@ -167,6 +172,8 @@ def test_live_commit_edit_invokes_editor(tmp_path: Path, monkeypatch: pytest.Mon
         return git.CommitOutcome(committed=True, sha="deadbeef", message="feat: tweaked subject")
 
     monkeypatch.chdir(repo)
+    monkeypatch.setenv("GCLLM_CONFIG", str(tmp_path / "missing.toml"))
+    monkeypatch.delenv("GCLLM_DEFAULT_ACTION", raising=False)
     monkeypatch.setattr(
         runner,
         "generate_commit",
@@ -182,6 +189,37 @@ def test_live_commit_edit_invokes_editor(tmp_path: Path, monkeypatch: pytest.Mon
         rows = database.fetch_report_rows()
     assert len(rows) == 1
     assert rows[0]["outcome"] == "edited"
+
+
+def test_live_commit_uses_configured_default_action(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo_with_commit(tmp_path / "repo")
+    (repo / "new.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "new.py"], check=True)
+    before = git.head_sha(repo)
+    db_file = tmp_path / "gcllm.db"
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text('default_action = "yes"\n', encoding="utf-8")
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GCLLM_CONFIG", str(cfg_file))
+    monkeypatch.delenv("GCLLM_DEFAULT_ACTION", raising=False)
+    monkeypatch.setattr(
+        runner,
+        "generate_commit",
+        lambda *_, **__: runner.Generation(text="feat: add new module", latency_ms=90),
+    )
+
+    res = CliRunner().invoke(cli.cli, ["--db", str(db_file)], input="\n")
+    assert res.exit_code == 0, res.output
+    assert "[y]:" in res.output
+    assert git.head_sha(repo) != before
+
+    with db.Database(db_file) as database:
+        rows = database.fetch_report_rows()
+    assert len(rows) == 1
+    assert rows[0]["outcome"] == "accepted"
 
 
 def test_evals_db_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

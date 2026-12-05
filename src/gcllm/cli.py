@@ -38,6 +38,53 @@ def _fmt_score(value: float | None) -> str:
     return f"{value:5.2f}" if value is not None else "    -"
 
 
+def _confirm_and_commit(root: Path, draft: str) -> git.CommitOutcome:
+    click.echo(f"\n{draft}\n")
+    choice = click.prompt(
+        "Commit? [y]es / [e]dit / [n]o / [a]bort",
+        type=click.Choice(["y", "e", "n", "a"], case_sensitive=False),
+        default="n",
+        show_choices=False,
+    ).lower()
+    if choice in {"n", "a"}:
+        return git.CommitOutcome(committed=False, sha=None, message=None)
+    return git.commit(root, draft, edit=(choice == "e"))
+
+
+def _log_live_outcome(
+    db_path: Path,
+    change: git.StagedChange,
+    outcome: git.CommitOutcome,
+    *,
+    model: str,
+    prompt: runner.PromptSpec,
+    gen: runner.Generation,
+) -> None:
+    status = "aborted"
+    if outcome.committed:
+        status = "accepted" if outcome.message == gen.text else "edited"
+    with db_mod.Database(db_path) as database:
+        commit_id = database.insert_commit(
+            source="live",
+            repo=change.repo,
+            sha=outcome.sha,
+            diff_stat=change.diff_stat,
+            diff=change.diff,
+            human_message=outcome.message,
+        )
+        if commit_id is not None:
+            run_id = database.insert_run(
+                commit_id=commit_id,
+                model=model,
+                prompt_name=prompt.name,
+                prompt_sha=prompt.sha,
+                draft=gen.text,
+                latency_ms=gen.latency_ms,
+                outcome=status,
+            )
+            evals.record_rule_grade(database, run_id, gen.text)
+
+
 @click.group(invoke_without_command=True, context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(package_name="gcllm")
 @click.option("-m", "--model", help="Model name for `llm` (or $GCLLM_MODEL / config.toml).")
@@ -52,7 +99,7 @@ def cli(
     no_log: bool,
     db_path: Path | None,
 ) -> None:
-    """Draft a commit message with `llm`, edit with `git commit -e`, and log the outcome."""
+    """Draft a commit message with `llm`, confirm or edit, commit, and log the outcome."""
     ctx.ensure_object(dict)
     ctx.obj["db_path"] = db_path
     if ctx.invoked_subcommand is not None:
@@ -68,32 +115,16 @@ def cli(
         click.echo(f"gcllm: {err}", err=True)
         sys.exit(1)
 
-    outcome = git.commit_with_editor(root, gen.text)
-    if no_log:
-        return
-    status = "aborted"
-    if outcome.committed:
-        status = "accepted" if outcome.message == gen.text else "edited"
-    with db_mod.Database(_effective_db(ctx, cfg)) as database:
-        commit_id = database.insert_commit(
-            source="live",
-            repo=change.repo,
-            sha=outcome.sha,
-            diff_stat=change.diff_stat,
-            diff=change.diff,
-            human_message=outcome.message,
+    outcome = _confirm_and_commit(root, gen.text)
+    if not no_log:
+        _log_live_outcome(
+            _effective_db(ctx, cfg),
+            change,
+            outcome,
+            model=chosen_model,
+            prompt=prompt,
+            gen=gen,
         )
-        if commit_id is not None:
-            run_id = database.insert_run(
-                commit_id=commit_id,
-                model=chosen_model,
-                prompt_name=prompt.name,
-                prompt_sha=prompt.sha,
-                draft=gen.text,
-                latency_ms=gen.latency_ms,
-                outcome=status,
-            )
-            evals.record_rule_grade(database, run_id, gen.text)
 
 
 @cli.group("evals")

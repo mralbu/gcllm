@@ -59,3 +59,15 @@ def test_iter_history_handles_plus_in_author_email(tmp_path: Path) -> None:
 
     commits = list(git.iter_history(repo, limit=10, author=email))
     assert [c.message for c in commits] == ["feat: add x"]
+
+
+def test_commit_without_editor_creates_commit(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "hello.txt").write_text("hello\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "hello.txt"], check=True)
+
+    outcome = git.commit(repo, "feat: add hello", edit=False)
+    assert outcome.committed is True
+    assert outcome.sha is not None
+    assert outcome.message == "feat: add hello"
+    assert git.head_sha(repo) == outcome.sha

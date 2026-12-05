@@ -97,13 +97,20 @@ def staged_change(repo: Path) -> StagedChange:
     return StagedChange(repo=repo.name, diff_stat=stat, diff=diff[:MAX_DIFF_CHARS])
 
 
-def commit_with_editor(repo: Path, draft: str, extra_args: tuple[str, ...] = ()) -> CommitOutcome:
-    """Run `git commit -e -m <draft>` interactively and report whether a commit was created."""
+def commit(
+    repo: Path,
+    draft: str,
+    *,
+    edit: bool = True,
+    extra_args: tuple[str, ...] = (),
+) -> CommitOutcome:
+    """Run `git commit` with `draft` (opening the editor when `edit=True`) and report outcome."""
     before = head_sha(repo)
-    proc = subprocess.run(
-        ["git", "-C", str(repo), "commit", "-e", "-m", draft, *extra_args],
-        check=False,
-    )
+    cmd = ["git", "-C", str(repo), "commit"]
+    if edit:
+        cmd.append("-e")
+    cmd.extend(["-m", draft, *extra_args])
+    proc = subprocess.run(cmd, check=False)
     after = head_sha(repo)
     if proc.returncode != 0 or after is None or after == before:
         return CommitOutcome(committed=False, sha=None, message=None)

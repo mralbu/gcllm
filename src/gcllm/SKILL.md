@@ -7,7 +7,7 @@ description: Draft git commit messages via `llm`, log outcomes to SQLite, and be
 
 ## Commands
 
-- `gcllm [-m MODEL] [-p PROMPT] [--no-log] [--db PATH]` — Draft a commit message for staged changes, open `git commit -e`, and log the outcome (`accepted`, `edited`, or `aborted`).
+- `gcllm [-m MODEL] [-p PROMPT] [--no-log] [--db PATH]` — Draft a commit message for staged changes, prompt to accept (`y`), edit (`e`), or abort (`n`/`a`, default `n`), and log the outcome (`accepted`, `edited`, or `aborted`).
 - `gcllm evals import [REPOS...] [--limit 100] [--author TEXT] [--all-authors]` — Import historical commits into SQLite.
 - `gcllm evals run -m MODEL [-p PROMPT] [--limit N]` — Evaluate `MODEL` on all commits not yet evaluated for `(MODEL, PROMPT)` and run deterministic Conventional Commits checks.
 - `gcllm evals review [-m MODEL] [--limit 25]` — Interactively hand-label drafts (`y`/`n` + note) for error analysis and judge calibration.

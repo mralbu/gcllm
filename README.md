@@ -26,8 +26,9 @@ gcllm -p ./my-prompt.md            # custom system prompt
 gcllm --no-log                     # skip SQLite logging
 ```
 
-`gcllm` generates a draft, opens `git commit -e -m "<draft>"` in your editor, and after `git`
-exits checks `HEAD` to record whether you **accepted**, **edited**, or **aborted** the draft.
+`gcllm` generates a draft, shows it and prompts you to **accept** (`y`), **edit** (`e`, via
+`git commit -e`), or **abort** (`n`/`a`, default `n`), and records whether you **accepted**,
+**edited**, or **aborted** the draft.
 
 ## Eval & model-selection workflow
 

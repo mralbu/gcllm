@@ -1,7 +1,7 @@
 [project]
 name = "gcllm"
 version = "0.1.0"
-description = "Local LLM commit messages, with logs, judge labels and Harbor dataset export."
+description = "Draft git commit messages via llm, log outcomes in SQLite, and run small-model evals."
 readme = "README.md"
 authors = [{ name = "mralbu", email = "1636597+mralbu@users.noreply.github.com" }]
 license = "MIT"
@@ -14,7 +14,6 @@ classifiers = [
 ]
 dependencies = [
     "click>=8.3",
-    "tomli-w>=1.2.0",
 ]
 
 [project.scripts]
@@ -23,20 +22,11 @@ gcllm = "gcllm.cli:main"
 [project.urls]
 Repository = "https://github.com/mralbu/gcllm"
 
-[project.optional-dependencies]
-local = [
-    "llama-cpp-python>=0.3.38",
-]
-report = [
-    "polars>=2.2.0",
-]
-
 [dependency-groups]
 dev = [
     "coverage>=7.16",
     "griffe>=2.4",
     "hypothesis>=6.170",
-    "polars>=2.2.0",
     "prek>=0.5.5",
     "pytest>=9.1",
     "radon>=6.0",
@@ -72,10 +62,9 @@ select = [
 ignore = ["S101"]
 
 [tool.ruff.lint.per-file-ignores]
-# These modules run fixed argument lists (git, and gcllm's own server) without a shell.
-"src/gcllm/gitops.py" = ["S603"]
-"src/gcllm/backends/local.py" = ["S603"]
-"src/gcllm/harbor.py" = ["S603", "S607"]  # runs the task's own setup script with `sh`
+# These modules invoke fixed argument lists (`git`, `llm`) without a shell.
+"src/gcllm/git.py" = ["S603", "S607"]
+"src/gcllm/runner.py" = ["S603", "S607"]
 "tests/*" = ["S603", "S607"]
 
 [tool.ruff.lint.mccabe]
@@ -83,9 +72,8 @@ max-complexity = 10
 
 [tool.vulture]
 paths = ["src", "tests"]
-# click registers commands and groups, Rewardkit and pytest call criteria and fixtures.
-ignore_decorators = ["@*.command", "@*.group", "@criterion", "@pytest.fixture"]
-ignore_names = ["do_POST", "log_message", "format"] # http.server's handler interface
+ignore_decorators = ["@*.command", "@*.group", "@pytest.fixture"]
+ignore_names = ["row_factory"]  # sqlite3.Connection attribute
 
 [tool.ty.terminal]
 error-on-warning = true

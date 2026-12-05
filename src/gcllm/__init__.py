@@ -1,4 +1,4 @@
-"""Local LLM commit messages, with logs, judge labels and Harbor dataset export."""
+"""Draft git commit messages via llm, log outcomes in SQLite, and run small-model evals."""
 
 from importlib.metadata import version
 

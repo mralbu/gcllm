@@ -15,8 +15,8 @@ Use `uv add PKG` / `uv add --dev PKG` to add dependencies; never edit `uv.lock` 
 ## Conventions
 
 - Source in `src/gcllm/`, tests in `tests/`, Python 3.13+.
-- Keep logic in small, focused modules (`git.py`, `runner.py`, `db.py`, `evals.py`); `cli.py`
-  only parses arguments and prints.
+- Keep logic in small, focused modules (`config.py`, `git.py`, `runner.py`, `db.py`, `evals.py`);
+  `cli.py` only parses arguments and prints. Built-in prompts live in `src/gcllm/prompts/`.
 - `gcllm` delegates inference to the `llm` CLI subprocess so the user's existing `llm` plugins
   and keys work automatically.
 - ruff enforces bandit's security rules and a McCabe complexity of at most 10 per function:

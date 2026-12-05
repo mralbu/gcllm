@@ -16,8 +16,13 @@ description: Draft git commit messages via `llm`, log outcomes to SQLite, and be
 - `gcllm evals db path | stats | datasette [--no-open] | shell | clear (--grader G | --model M | --all) [-y]` — Inspect, query, or selectively clear the SQLite evaluation database.
 - `gcllm config path | show | edit | prompt [NAME]` — Inspect/edit `~/.config/gcllm/config.toml` or print a prompt.
 - `gcllm completions <bash|zsh|fish>` — Print shell completion script.
+- `gcllm skill [--install] [--skills-dir DIR]` — Print (or install) this agent skill guide.
 
-## Environment variables
+Note: `--db PATH` is a top-level option and must precede subcommands (e.g. `gcllm --db PATH evals db stats`).
+
+## Configuration & environment variables
+
+Settings resolve as CLI flag → env var → `config.toml` → default. Supported `config.toml` keys: `model`, `prompt`, `judge_model`, `judge_prompt`, `db`.
 
 - `GCLLM_CONFIG`: path to `config.toml` (default: `~/.config/gcllm/config.toml`).
 - `GCLLM_MODEL`: default model for `gcllm` (fallback: `gemini/gemini-flash-lite-latest`).

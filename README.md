@@ -20,7 +20,7 @@ uv tool install "git+https://github.com/mralbu/gcllm"
 
 ```sh
 git add -u
-gcllm                              # uses $GCLLM_MODEL or gemini/gemini-flash-lite-latest
+gcllm                              # uses $GCLLM_MODEL, config.toml, or gemini/gemini-flash-lite-latest
 gcllm -m qwen3:1.7b                # any model `llm` knows
 gcllm -p ./my-prompt.md            # custom system prompt
 gcllm --no-log                     # skip SQLite logging
@@ -63,7 +63,10 @@ gcllm config edit             # create starter config.toml if missing, open $EDI
 gcllm config prompt [NAME]    # print active prompt, `commit`, `judge`, or a file path
 ```
 
-## Shell completions
+Supported `config.toml` keys: `model`, `prompt`, `judge_model`, `judge_prompt`, and `db`.
+Environment variables: `GCLLM_CONFIG`, `GCLLM_MODEL`, `GCLLM_JUDGE`, and `GCLLM_DB`.
+
+## Shell completions & agent skill
 
 ```sh
 eval "$(gcllm completions bash)"
@@ -71,16 +74,33 @@ eval "$(gcllm completions zsh)"
 gcllm completions fish > ~/.config/fish/completions/gcllm.fish
 ```
 
+Print or install the bundled agent skill (`SKILL.md`):
+
+```sh
+gcllm skill                   # print SKILL.md
+gcllm skill --install         # install to ~/.claude/skills/gcllm/SKILL.md
+```
+
 ## Data
 
 Everything is stored in a single SQLite file at `~/.local/share/gcllm/gcllm.db` (override with
-`GCLLM_DB` or `--db`) with three tables:
+`GCLLM_DB`, `db` in `config.toml`, or `gcllm --db PATH ...`) with three tables:
 
 - `commits` — staged/imported `(repo, sha, diff_stat, diff, human_message)`
 - `runs` — model outputs `(commit_id, model, prompt_name, prompt_sha, draft, latency_ms, outcome)`
 - `grades` — `'rule'`, `'human'`, and `'judge:<model>'` scores and JSON details
 
-Query it directly with `sqlite3 ~/.local/share/gcllm/gcllm.db`.
+Inspect, query, or selectively clear the database with `gcllm evals db`:
+
+```sh
+gcllm evals db path                     # print resolved DB path
+gcllm evals db stats                    # file size and row counts by table, model, and grader
+gcllm evals db datasette [--no-open]    # browse in Datasette (uses `datasette` or `uvx datasette`)
+gcllm evals db shell                    # open interactive `sqlite3` shell (with foreign keys on)
+gcllm evals db clear --grader judge:M   # delete grades from one grader
+gcllm evals db clear --model M          # delete runs (and their grades) for one model
+gcllm evals db clear --all [-y]         # wipe all commits, runs, and grades and VACUUM
+```
 
 ## Development
 

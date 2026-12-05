@@ -72,16 +72,21 @@ directory and installs the fish completions into `~/.config/fish/completions`.
 
 | Path | Contents |
 |---|---|
-| `src/gcllm/core.py` | Core logic (pure functions, no I/O) |
-| `src/gcllm/cli.py` | Commands (click), including `completion` and `skill` |
+| `src/gcllm/config.py` | Optional `config.toml` loading and precedence (`CLI -> env -> config -> default`) |
+| `src/gcllm/git.py` | Git helpers: staged diffs, commit with outcome detection, and history import |
+| `src/gcllm/runner.py` | Thin `llm` CLI subprocess wrapper, prompt loading, and JSON fallback parsing |
+| `src/gcllm/db.py` | SQLite storage, stats, Datasette/`sqlite3` launchers, and selective clearing |
+| `src/gcllm/evals.py` | Deterministic format checks, batch evaluation, LLM-as-a-judge, calibration, and reporting |
+| `src/gcllm/prompts/` | Built-in Markdown prompts (`commit.md`, `judge.md`) |
+| `src/gcllm/cli.py` | Commands (click), including `evals`, `config`, `completions`, and `skill` |
 | `src/gcllm/SKILL.md` | Agent skill printed by `gcllm skill`; keep it in sync with the CLI |
 | `tests/` | pytest tests, with Hypothesis for property-based tests |
 
 ## The agent skill
 
 `SKILL.md` ships inside the package, so the text an agent reads always matches the
-installed version of the CLI. Update it whenever commands or options change; the tests
-check that its frontmatter `name` matches the command name.
+installed version of the CLI. Update it whenever commands or options change, keeping its
+frontmatter `name` matched to the command name (`gcllm`).
 
 ## Versioning and releases
 

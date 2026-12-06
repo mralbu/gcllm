@@ -1,6 +1,8 @@
 """End-to-end CLI smoke tests with mocked `llm` calls."""
 
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -599,3 +601,59 @@ def test_draft_command_from_staged_changes_on_tty(
     assert "new.py" in seen[0]
     assert git.head_sha(repo) == before
     assert not db_file.exists()
+
+
+def test_draft_command_treats_devnull_as_non_piped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo_with_commit(tmp_path / "repo")
+    (repo / "staged.py").write_text("y = 2\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "staged.py"], check=True)
+
+    with Path(os.devnull).open(encoding="utf-8") as devnull:
+        monkeypatch.setattr(sys, "stdin", devnull)
+        assert cli._read_piped_stdin() is None
+
+
+def test_split_command_prints_created_commits_before_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo_with_commit(tmp_path / "repo")
+    (repo / "a.py").write_text("a = 1\n", encoding="utf-8")
+    (repo / "b.py").write_text("b = 2\n", encoding="utf-8")
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GCLLM_CONFIG", str(tmp_path / "missing.toml"))
+    monkeypatch.setattr(
+        runner,
+        "generate_json",
+        lambda *_, **__: (
+            {
+                "commits": [
+                    {"message": "feat: add a", "files": ["a.py"], "rationale": "a"},
+                    {"message": "feat: add b", "files": ["b.py"], "rationale": "b"},
+                ]
+            },
+            50,
+        ),
+    )
+
+    real_commit = git.commit
+    count = 0
+
+    def fail_second(
+        target: Path, draft: str, *, edit: bool = True, extra_args: tuple[str, ...] = ()
+    ) -> git.CommitOutcome:
+        nonlocal count
+        count += 1
+        if count == 2:
+            return git.CommitOutcome(committed=False, sha=None, message=None)
+        return real_commit(target, draft, edit=edit, extra_args=extra_args)
+
+    monkeypatch.setattr(git, "commit", fail_second)
+
+    res = CliRunner().invoke(cli.cli, ["split", "--yes"])
+    assert res.exit_code == 1
+    assert "Created " in res.output
+    assert "feat: add a" in res.output
+    assert "1 already created" in res.output

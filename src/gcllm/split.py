@@ -1,7 +1,7 @@
 """Plan, validate, and execute file-level commit splits."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -155,26 +155,35 @@ def plan_split(
     return SplitPlan(commits=commits, latency_ms=latency_ms, warnings=warnings)
 
 
+def _stage_paths_for(files: Sequence[str], rename_sources: dict[str, str]) -> list[str]:
+    paths: list[str] = []
+    for path in files:
+        old_path = rename_sources.get(path)
+        if old_path is not None:
+            paths.append(old_path)
+        paths.append(path)
+    return paths
+
+
 def execute_plan(
     repo: Path,
     plan: SplitPlan,
     changes: Sequence[git.FileChange],
+    *,
+    on_commit: Callable[[git.CommitOutcome], None] | None = None,
 ) -> list[git.CommitOutcome]:
     """Reset the index and create each commit in `plan` sequentially."""
-    old_paths = {c.path: c.old_path for c in changes if c.old_path}
+    rename_sources = {c.path: c.old_path for c in changes if c.old_path and "R" in c.status}
     git.unstage_all(repo)
     outcomes: list[git.CommitOutcome] = []
     total = len(plan.commits)
     for idx, item in enumerate(plan.commits, start=1):
-        stage_paths: list[str] = []
-        for path in item.files:
-            old_path = old_paths.get(path)
-            if old_path is not None:
-                stage_paths.append(old_path)
-            stage_paths.append(path)
-        git.stage_files(repo, stage_paths)
+        git.stage_files(repo, _stage_paths_for(item.files, rename_sources))
         outcome = git.commit(repo, item.message, edit=False)
         if not outcome.committed:
-            raise git.GitError(f"commit {idx}/{total} failed: {item.message}")
+            prefix = f" ({len(outcomes)} already created)" if outcomes else ""
+            raise git.GitError(f"commit {idx}/{total} failed{prefix}: {item.message}")
         outcomes.append(outcome)
+        if on_commit is not None:
+            on_commit(outcome)
     return outcomes

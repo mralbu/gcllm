@@ -175,3 +175,84 @@ def test_execute_plan_handles_staged_unstaged_untracked_deletes_and_renames(tmp_
         "feat: update keep value and document notes",
         "refactor: rename old module and drop unused file",
     ]
+
+
+def test_execute_plan_on_unborn_branch(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    (repo / "a.py").write_text("a = 1\n", encoding="utf-8")
+    (repo / "b.py").write_text("b = 2\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "a.py"], check=True)
+
+    changes = git.working_tree_changes(repo)
+    plan = split.SplitPlan(
+        commits=(
+            split.PlannedCommit(message="feat: add a", files=("a.py",), rationale="a"),
+            split.PlannedCommit(message="feat: add b", files=("b.py",), rationale="b"),
+        ),
+        latency_ms=50,
+    )
+    seen: list[str | None] = []
+    outcomes = split.execute_plan(repo, plan, changes, on_commit=lambda o: seen.append(o.message))
+    assert len(outcomes) == 2
+    assert seen == ["feat: add a", "feat: add b"]
+    with pytest.raises(git.GitError, match="working tree is clean"):
+        git.working_tree_changes(repo)
+
+
+def test_execute_plan_does_not_stage_copy_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staged_calls: list[list[str]] = []
+    monkeypatch.setattr(git, "unstage_all", lambda _repo: None)
+    monkeypatch.setattr(git, "stage_files", lambda _repo, paths: staged_calls.append(list(paths)))
+    monkeypatch.setattr(
+        git,
+        "commit",
+        lambda _repo, msg, *, edit=False: git.CommitOutcome(committed=True, sha="abc", message=msg),
+    )
+
+    changes = [
+        git.FileChange(path="orig.py", status="M", diff="+1"),
+        git.FileChange(path="copy.py", status="C", diff="+1", old_path="orig.py"),
+    ]
+    plan = split.SplitPlan(
+        commits=(
+            split.PlannedCommit(message="feat: add copy", files=("copy.py",), rationale="copy"),
+            split.PlannedCommit(message="fix: update orig", files=("orig.py",), rationale="orig"),
+        ),
+        latency_ms=10,
+    )
+    split.execute_plan(tmp_path, plan, changes)
+    assert staged_calls == [["copy.py"], ["orig.py"]]
+
+
+def test_execute_plan_reports_partial_progress_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(git, "unstage_all", lambda _repo: None)
+    monkeypatch.setattr(git, "stage_files", lambda _repo, _paths: None)
+    calls = 0
+
+    def flaky_commit(_repo: Path, msg: str, *, edit: bool = False) -> git.CommitOutcome:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return git.CommitOutcome(committed=True, sha="1111111", message=msg)
+        return git.CommitOutcome(committed=False, sha=None, message=None)
+
+    monkeypatch.setattr(git, "commit", flaky_commit)
+    changes = [
+        git.FileChange(path="a.py", status="A", diff="+a"),
+        git.FileChange(path="b.py", status="A", diff="+b"),
+    ]
+    plan = split.SplitPlan(
+        commits=(
+            split.PlannedCommit(message="feat: add a", files=("a.py",), rationale="a"),
+            split.PlannedCommit(message="feat: add b", files=("b.py",), rationale="b"),
+        ),
+        latency_ms=10,
+    )
+    reported: list[str | None] = []
+    with pytest.raises(git.GitError, match=r"commit 2/2 failed \(1 already created\)"):
+        split.execute_plan(tmp_path, plan, changes, on_commit=lambda o: reported.append(o.message))
+    assert reported == ["feat: add a"]

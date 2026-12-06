@@ -20,44 +20,97 @@ def evals_group() -> None:
 evals_group.add_command(evals_db_group)
 
 
+DEFAULT_REPO_IMPORT_LIMIT = 100
+
+
+def _import_jsonl(database: db_mod.Database, path: Path, limit: int | None) -> int:
+    added = 0
+    for item in evals.iter_jsonl_commits(path, limit=limit):
+        row_id = database.insert_commit(
+            source="import",
+            repo=item.repo,
+            sha=item.sha,
+            diff_stat=item.diff_stat,
+            diff=item.diff,
+            human_message=item.message,
+            created_at=item.created_at,
+        )
+        if row_id is not None:
+            added += 1
+    return added
+
+
+def _import_repos(
+    database: db_mod.Database,
+    targets: tuple[Path, ...],
+    limit: int,
+    author: str | None,
+    all_authors: bool,
+) -> tuple[int, str | None]:
+    added = 0
+    filtered_by: str | None = None
+    for target in targets:
+        try:
+            root = git.repo_root(target)
+            effective_author = None if all_authors else (author or git.user_email(root))
+            filtered_by = effective_author
+            for item in git.iter_history(root, limit=limit, author=effective_author):
+                row_id = database.insert_commit(
+                    source="import",
+                    repo=item.repo,
+                    sha=item.sha,
+                    diff_stat=item.diff_stat,
+                    diff=item.diff,
+                    human_message=item.message,
+                    created_at=item.created_at,
+                )
+                if row_id is not None:
+                    added += 1
+        except git.GitError as err:
+            click.echo(f"gcllm: {target}: {err}", err=True)
+    return added, filtered_by
+
+
 @evals_group.command("import")
 @click.argument("repos", nargs=-1, type=click.Path(exists=True, path_type=Path))
-@click.option("--limit", default=100, show_default=True, help="Max commits per repository.")
+@click.option(
+    "--jsonl",
+    "jsonl_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Import commits from a JSONL dataset file instead of git repositories.",
+)
+@click.option(
+    "--limit",
+    type=click.IntRange(min=1),
+    help="Max commits to import (default: 100 per repo, unlimited for --jsonl).",
+)
 @click.option("--author", help="Only import commits matching this author string.")
 @click.option("--all-authors", is_flag=True, help="Import commits from all authors, not just you.")
 @click.pass_context
 def import_cmd(
     ctx: click.Context,
     repos: tuple[Path, ...],
-    limit: int,
+    jsonl_path: Path | None,
+    limit: int | None,
     author: str | None,
     all_authors: bool,
 ) -> None:
     """Import historical commits into the SQLite dataset."""
-    targets = repos or (Path.cwd(),)
-    added = 0
-    filtered_by: str | None = None
+    if jsonl_path is not None and (repos or author or all_authors):
+        raise click.UsageError("--jsonl cannot be combined with REPOS, --author, or --all-authors.")
     cfg = load_config()
+    filtered_by: str | None = None
     with db_mod.Database(effective_db(ctx, cfg)) as database:
-        for target in targets:
+        if jsonl_path is not None:
             try:
-                root = git.repo_root(target)
-                effective_author = None if all_authors else (author or git.user_email(root))
-                filtered_by = effective_author
-                for item in git.iter_history(root, limit=limit, author=effective_author):
-                    row_id = database.insert_commit(
-                        source="import",
-                        repo=item.repo,
-                        sha=item.sha,
-                        diff_stat=item.diff_stat,
-                        diff=item.diff,
-                        human_message=item.message,
-                        created_at=item.created_at,
-                    )
-                    if row_id is not None:
-                        added += 1
-            except git.GitError as err:
-                click.echo(f"gcllm: {target}: {err}", err=True)
+                added = _import_jsonl(database, jsonl_path, limit=limit)
+            except evals.JsonlError as err:
+                click.echo(f"gcllm: {err}", err=True)
+                sys.exit(1)
+        else:
+            targets = repos or (Path.cwd(),)
+            repo_limit = limit if limit is not None else DEFAULT_REPO_IMPORT_LIMIT
+            added, filtered_by = _import_repos(database, targets, repo_limit, author, all_authors)
     click.echo(f"Imported {added} commit(s).")
     if added == 0 and filtered_by:
         click.echo(

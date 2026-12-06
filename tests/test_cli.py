@@ -1,5 +1,6 @@
 """End-to-end CLI smoke tests with mocked `llm` calls."""
 
+import json
 import os
 import subprocess
 import sys
@@ -657,3 +658,65 @@ def test_split_command_prints_created_commits_before_failure(
     assert "Created " in res.output
     assert "feat: add a" in res.output
     assert "1 already created" in res.output
+
+
+def test_evals_import_jsonl_and_run_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    jsonl_file = tmp_path / "bench.jsonl"
+    rows = [
+        {"project": "org/a", "hash": "111", "diff": "+a = 1\n", "message": "feat: add a"},
+        {"project": "org/b", "hash": "222", "diff": "+b = 2\n", "message": "fix: set b"},
+        {"project": "org/c", "hash": "333", "diff": "+c = 3\n", "message": "chore: add c"},
+    ]
+    jsonl_file.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    db_file = tmp_path / "bench.db"
+    cli_runner = CliRunner()
+
+    res = cli_runner.invoke(
+        cli.cli,
+        ["--db", str(db_file), "evals", "import", "--jsonl", str(jsonl_file), "--limit", "2"],
+    )
+    assert res.exit_code == 0, res.output
+    assert "Imported 2 commit(s)." in res.output
+
+    # Re-importing the full file deduplicates the first two and adds only the third.
+    res = cli_runner.invoke(
+        cli.cli, ["--db", str(db_file), "evals", "import", "--jsonl", str(jsonl_file)]
+    )
+    assert res.exit_code == 0, res.output
+    assert "Imported 1 commit(s)." in res.output
+
+    monkeypatch.setattr(
+        runner,
+        "generate_commit",
+        lambda *_, **__: runner.Generation(text="feat: update value", latency_ms=80),
+    )
+    res = cli_runner.invoke(cli.cli, ["--db", str(db_file), "evals", "run", "-m", "small-model"])
+    assert res.exit_code == 0, res.output
+    assert "[3/3] PASS (80 ms) feat: update value" in res.output
+
+    res = cli_runner.invoke(
+        cli.cli, ["--db", str(db_file), "evals", "db", "log", "--source", "import"]
+    )
+    assert res.exit_code == 0, res.output
+    assert "org/a" in res.output
+    assert "org/c" in res.output
+
+
+def test_evals_import_jsonl_rejects_conflicting_flags_and_bad_input(tmp_path: Path) -> None:
+    jsonl_file = tmp_path / "bad.jsonl"
+    jsonl_file.write_text("{bad json\n", encoding="utf-8")
+    db_file = tmp_path / "bench.db"
+    cli_runner = CliRunner()
+
+    res = cli_runner.invoke(
+        cli.cli,
+        ["--db", str(db_file), "evals", "import", "--jsonl", str(jsonl_file), "--all-authors"],
+    )
+    assert res.exit_code == 2
+    assert "cannot be combined" in res.output
+
+    res = cli_runner.invoke(
+        cli.cli, ["--db", str(db_file), "evals", "import", "--jsonl", str(jsonl_file)]
+    )
+    assert res.exit_code == 1
+    assert "invalid JSON" in res.output

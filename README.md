@@ -37,8 +37,10 @@ records whether you **accepted**, **edited**, or **aborted** the draft.
 ## Eval & model-selection workflow
 
 ```sh
-# 1. Seed the dataset with your past commits (idempotent)
+# 1. Seed the dataset with your past commits or a JSONL benchmark file (idempotent)
 gcllm evals import ~/git/repo-a ~/git/repo-b --limit 100
+# Or import an external dataset (e.g. a slice of CommitBench) into an isolated DB:
+# gcllm --db bench.db evals import --jsonl commitbench-100.jsonl
 
 # 2. Benchmark candidate small models (resumable; runs deterministic format checks automatically)
 gcllm evals run -m gemini/gemini-flash-lite-latest

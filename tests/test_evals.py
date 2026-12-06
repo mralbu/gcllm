@@ -1,9 +1,14 @@
-"""Tests for deterministic checks, judge scoring, calibration, and reporting."""
+"""Tests for deterministic checks, judge scoring, calibration, reporting, and JSONL import."""
 
+import json
+import tempfile
+from pathlib import Path
+
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from gcllm import evals
+from gcllm import evals, git
 
 
 @given(
@@ -97,3 +102,98 @@ def test_build_report_aggregates_by_model_and_prompt() -> None:
     assert row.human_pass_rate == 0.5
     assert row.judge_score == 0.6000000000000001
     assert row.median_ms == 200
+
+
+_NON_EMPTY_TEXT = st.text(min_size=1, max_size=60).filter(lambda s: bool(s.strip()))
+
+
+@given(
+    records=st.lists(
+        st.fixed_dictionaries(
+            {
+                "repo": _NON_EMPTY_TEXT,
+                "sha": _NON_EMPTY_TEXT,
+                "diff": _NON_EMPTY_TEXT,
+                "message": _NON_EMPTY_TEXT,
+                "diff_stat": st.text(max_size=40),
+            }
+        ),
+        max_size=10,
+    ),
+    limit=st.one_of(st.none(), st.integers(min_value=1, max_value=12)),
+)
+def test_iter_jsonl_commits_round_trips_and_respects_limit(
+    records: list[dict[str, str]],
+    limit: int | None,
+) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        jsonl_file = Path(tmp) / "dataset.jsonl"
+        jsonl_file.write_text(
+            "\n".join(json.dumps(rec) for rec in records) + ("\n" if records else ""),
+            encoding="utf-8",
+        )
+        parsed = list(evals.iter_jsonl_commits(jsonl_file, limit=limit))
+
+    expected = records[:limit] if limit is not None else records
+    assert len(parsed) == len(expected)
+    for item, rec in zip(parsed, expected, strict=True):
+        assert item.repo == rec["repo"].strip()
+        assert item.sha == rec["sha"].strip()
+        assert item.diff == rec["diff"][: git.MAX_DIFF_CHARS]
+        assert item.message == rec["message"].strip()
+        assert item.diff_stat == rec["diff_stat"].strip()
+
+
+def test_iter_jsonl_commits_supports_aliases_defaults_and_truncation(tmp_path: Path) -> None:
+    jsonl_file = tmp_path / "commitbench.jsonl"
+    long_diff = "+x\n" * (git.MAX_DIFF_CHARS // 2)
+    lines = [
+        "",
+        json.dumps(
+            {
+                "project": "org/repo",
+                "hash": "abc1234",
+                "diff": long_diff,
+                "human_message": "  fix: handle edge case  ",
+                "date": "2026-01-01T00:00:00+00:00",
+            }
+        ),
+        "   ",
+        json.dumps({"diff": "+print(1)\n"}),
+    ]
+    jsonl_file.write_text("\n".join(lines), encoding="utf-8")
+
+    items = list(evals.iter_jsonl_commits(jsonl_file))
+    assert len(items) == 2
+
+    first, second = items
+    assert first.repo == "org/repo"
+    assert first.sha == "abc1234"
+    assert len(first.diff) == git.MAX_DIFF_CHARS
+    assert first.message == "fix: handle edge case"
+    assert first.created_at == "2026-01-01T00:00:00+00:00"
+    assert first.diff_stat == ""
+
+    assert second.repo == "commitbench"
+    assert second.sha is None
+    assert second.message is None
+    assert second.created_at is None
+
+
+@pytest.mark.parametrize(
+    ("content", "match"),
+    [
+        ("{not valid json\n", "invalid JSON"),
+        ("[1, 2, 3]\n", "expected a JSON object"),
+        ('{"repo": "r"}\n', "missing non-empty 'diff'"),
+        ('{"diff": "   "}\n', "missing non-empty 'diff'"),
+        ('{"diff": "+a", "repo": 123}\n', "'repo' must be a string"),
+    ],
+)
+def test_iter_jsonl_commits_rejects_invalid_records(
+    tmp_path: Path, content: str, match: str
+) -> None:
+    jsonl_file = tmp_path / "bad.jsonl"
+    jsonl_file.write_text(content, encoding="utf-8")
+    with pytest.raises(evals.JsonlError, match=match):
+        list(evals.iter_jsonl_commits(jsonl_file))

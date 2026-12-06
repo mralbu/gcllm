@@ -1,12 +1,15 @@
 """Deterministic checks, batch evaluation, LLM-as-a-judge, calibration, and reporting."""
 
+import json
 import re
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from statistics import median
 from typing import Any
 
-from . import runner
+from . import git, runner
 from .db import CommitRow, Database, RunRow
 from .runner import PromptSpec
 
@@ -51,6 +54,76 @@ class ReportRow:
     human_pass_rate: float | None
     judge_score: float | None
     median_ms: int
+
+
+class JsonlError(Exception):
+    """A JSONL dataset file could not be parsed into commits."""
+
+
+@dataclass(frozen=True)
+class JsonlCommit:
+    repo: str
+    sha: str | None
+    diff_stat: str
+    diff: str
+    message: str | None
+    created_at: str | None
+
+
+def _first_str(obj: dict[str, Any], keys: tuple[str, ...], *, where: str) -> str | None:
+    for key in keys:
+        if key in obj and obj[key] is not None:
+            value = obj[key]
+            if not isinstance(value, str):
+                raise JsonlError(f"{where}: {key!r} must be a string")
+            return value
+    return None
+
+
+def _clean_opt(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+def _parse_jsonl_line(raw_line: str, *, default_repo: str, where: str) -> JsonlCommit:
+    try:
+        obj = json.loads(raw_line)
+    except json.JSONDecodeError as err:
+        raise JsonlError(f"{where}: invalid JSON ({err.msg})") from err
+    if not isinstance(obj, dict):
+        raise JsonlError(f"{where}: expected a JSON object")
+    diff = _first_str(obj, ("diff",), where=where)
+    if not diff or not diff.strip():
+        raise JsonlError(f"{where}: missing non-empty 'diff'")
+    repo = _clean_opt(_first_str(obj, ("repo", "project"), where=where)) or default_repo
+    sha = _clean_opt(_first_str(obj, ("sha", "hash"), where=where))
+    message = _clean_opt(_first_str(obj, ("message", "human_message"), where=where))
+    diff_stat = (_first_str(obj, ("diff_stat",), where=where) or "").strip()
+    created_at = _clean_opt(_first_str(obj, ("created_at", "date"), where=where))
+    return JsonlCommit(
+        repo=repo,
+        sha=sha,
+        diff_stat=diff_stat,
+        diff=diff[: git.MAX_DIFF_CHARS],
+        message=message,
+        created_at=created_at,
+    )
+
+
+def iter_jsonl_commits(path: Path, *, limit: int | None = None) -> Iterator[JsonlCommit]:
+    """Yield commits from a JSONL dataset file, optionally capped at `limit`."""
+    default_repo = path.stem or "jsonl"
+    yielded = 0
+    with path.open(encoding="utf-8") as fh:
+        for lineno, raw_line in enumerate(fh, start=1):
+            if limit is not None and yielded >= limit:
+                break
+            if not raw_line.strip():
+                continue
+            yield _parse_jsonl_line(raw_line, default_repo=default_repo, where=f"{path}:{lineno}")
+            yielded += 1
 
 
 def check_format(draft: str) -> RuleResult:

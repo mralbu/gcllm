@@ -21,18 +21,6 @@ ACTION_ALIASES: dict[str, str] = {
     "abort": "a",
 }
 
-STARTER_TOML = f"""\
-# gcllm configuration (CLI flags and GCLLM_* env vars override these).
-# Uncomment any line to override its default.
-# model = "{runner.DEFAULT_MODEL}"
-# prompt = "commit"
-# split_prompt = "split"
-# default_action = "{DEFAULT_ACTION}"  # y/yes, e/edit, n/no, a/abort
-# judge_model = "{runner.DEFAULT_JUDGE_MODEL}"
-# judge_prompt = "judge"
-# db = "~/.local/share/gcllm/gcllm.db"
-"""
-
 BUILTIN_PROMPTS: tuple[tuple[str, str], ...] = (
     ("prompt", "commit"),
     ("split_prompt", "split"),
@@ -135,11 +123,10 @@ def load(path: Path | None = None) -> Config:
 
 def starter_toml(prompt_paths: dict[str, Path] | None = None) -> str:
     """Render `config.toml`, optionally wiring prompt keys to local Markdown files."""
-    if not prompt_paths:
-        return STARTER_TOML
+    paths = prompt_paths or {}
 
     def _line(key: str, default_name: str) -> str:
-        target = prompt_paths.get(key)
+        target = paths.get(key)
         if target is None:
             return f'# {key} = "{default_name}"'
         return f"{key} = {json.dumps(str(target))}"
@@ -155,6 +142,9 @@ def starter_toml(prompt_paths: dict[str, Path] | None = None) -> str:
         f"{_line('judge_prompt', 'judge')}\n"
         '# db = "~/.local/share/gcllm/gcllm.db"\n'
     )
+
+
+STARTER_TOML = starter_toml()
 
 
 def init_prompts(config_dir: Path, *, overwrite: bool = False) -> dict[str, Path]:

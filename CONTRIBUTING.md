@@ -73,12 +73,13 @@ directory and installs the fish completions into `~/.config/fish/completions`.
 | Path | Contents |
 |---|---|
 | `src/gcllm/config.py` | Optional `config.toml` loading and precedence (`CLI -> env -> config -> default`) |
-| `src/gcllm/git.py` | Git helpers: staged diffs, commit with outcome detection, and history import |
+| `src/gcllm/git.py` | Git helpers: staged/working-tree diffs, commit with outcome detection, and history import |
 | `src/gcllm/runner.py` | Thin `llm` CLI subprocess wrapper, prompt loading, and JSON fallback parsing |
-| `src/gcllm/db.py` | SQLite storage, stats, Datasette/`sqlite3` launchers, and selective clearing |
+| `src/gcllm/db.py` | SQLite storage, stats, commit inspection, Datasette/`sqlite3` launchers, and selective clearing |
 | `src/gcllm/evals.py` | Deterministic format checks, batch evaluation, LLM-as-a-judge, calibration, and reporting |
-| `src/gcllm/prompts/` | Built-in Markdown prompts (`commit.md`, `judge.md`) |
-| `src/gcllm/cli.py` | Commands (click), including `evals`, `config`, `completions`, and `skill` |
+| `src/gcllm/split.py` | File-level commit split planning, validation, and sequential execution |
+| `src/gcllm/prompts/` | Built-in Markdown prompts (`commit.md`, `judge.md`, `split.md`) |
+| `src/gcllm/cli/` | Click CLI package (`__init__.py`, `_common.py`, `config.py`, `evals.py`, `db.py`) |
 | `src/gcllm/SKILL.md` | Agent skill printed by `gcllm skill`; keep it in sync with the CLI |
 | `tests/` | pytest tests, with Hypothesis for property-based tests |
 

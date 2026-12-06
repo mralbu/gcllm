@@ -102,6 +102,8 @@ Inspect, query, or selectively clear the database with `gcllm evals db`:
 ```sh
 gcllm evals db path                     # print resolved DB path
 gcllm evals db stats                    # file size and row counts by table, model, and grader
+gcllm evals db log [-n 20]              # recent recorded commits and messages (filter by --source/--repo/-m)
+gcllm evals db show [COMMIT_ID] [--diff]  # inspect a commit's drafts and grades (defaults to latest)
 gcllm evals db datasette [--no-open]    # browse in Datasette (uses `datasette` or `uvx datasette`)
 gcllm evals db shell                    # open interactive `sqlite3` shell (with foreign keys on)
 gcllm evals db clear --grader judge:M   # delete grades from one grader

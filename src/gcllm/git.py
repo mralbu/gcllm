@@ -4,6 +4,7 @@ import fnmatch
 import subprocess
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 MAX_DIFF_CHARS = 24_000
@@ -214,7 +215,10 @@ def working_tree_changes(repo: Path) -> list[FileChange]:
 
 def unstage_all(repo: Path) -> None:
     """Clear the index without modifying the working tree."""
-    _git(repo, "reset", "--quiet")
+    if head_sha(repo) is None:
+        _git(repo, "read-tree", "--empty")
+    else:
+        _git(repo, "reset", "--quiet")
 
 
 def stage_files(repo: Path, paths: Sequence[str]) -> None:
@@ -229,6 +233,10 @@ def user_email(repo: Path) -> str | None:
     proc = _git(repo, "config", "user.email", check=False)
     email = proc.stdout.strip()
     return email or None
+
+
+def _to_utc_iso(timestamp: str) -> str:
+    return datetime.fromisoformat(timestamp).astimezone(UTC).isoformat(timespec="seconds")
 
 
 def iter_history(
@@ -264,7 +272,7 @@ def iter_history(
         yield HistoricalCommit(
             repo=root.name,
             sha=sha,
-            created_at=created_at,
+            created_at=_to_utc_iso(created_at),
             diff_stat=stat,
             diff=diff[:MAX_DIFF_CHARS],
             message=message.strip(),

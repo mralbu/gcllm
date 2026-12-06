@@ -1,6 +1,8 @@
 """Tests for git helpers against real temporary git repositories."""
 
+import os
 import subprocess
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -132,3 +134,43 @@ def test_prepare_piped_diff_properties(raw: str) -> None:
 def test_prepare_piped_diff_truncates_large_input() -> None:
     oversized = "a" * (git.MAX_DIFF_CHARS + 500)
     assert len(git.prepare_piped_diff(oversized)) == git.MAX_DIFF_CHARS
+
+
+def test_unstage_all_works_on_unborn_branch(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    target = repo / "new.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "new.py"], check=True)
+
+    git.unstage_all(repo)
+
+    assert target.read_text(encoding="utf-8") == "x = 1\n"
+    with pytest.raises(git.GitError, match="nothing staged"):
+        git.staged_change(repo)
+
+
+@given(
+    dt=st.datetimes(
+        min_value=datetime(2000, 1, 1),
+        max_value=datetime(2100, 1, 1),
+        timezones=st.integers(min_value=-12, max_value=14).map(
+            lambda h: timezone(timedelta(hours=h))
+        ),
+    )
+)
+def test_to_utc_iso_preserves_instant_in_utc(dt: datetime) -> None:
+    normalized = git._to_utc_iso(dt.isoformat(timespec="seconds"))
+    assert normalized.endswith("+00:00")
+    assert datetime.fromisoformat(normalized) == dt.replace(microsecond=0).astimezone(UTC)
+
+
+def test_iter_history_normalizes_timestamps_to_utc(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    (repo / "tz.txt").write_text("hi\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "tz.txt"], check=True)
+    env = {**os.environ, "GIT_AUTHOR_DATE": "2026-06-01T20:00:00-03:00"}
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", "feat: add tz"], check=True, env=env)
+
+    commits = list(git.iter_history(repo, limit=1))
+    assert len(commits) == 1
+    assert commits[0].created_at == "2026-06-01T23:00:00+00:00"

@@ -50,6 +50,9 @@ CREATE TABLE IF NOT EXISTS grades (
     created_at TEXT NOT NULL,
     UNIQUE(run_id, grader)
 );
+
+CREATE INDEX IF NOT EXISTS idx_runs_commit_id ON runs(commit_id);
+CREATE INDEX IF NOT EXISTS idx_runs_model ON runs(model);
 """
 
 

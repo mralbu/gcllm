@@ -14,6 +14,14 @@ from gcllm.db import Database
 
 def test_database_lifecycle_and_idempotent_import(tmp_path: Path) -> None:
     with Database(tmp_path / "test.db") as database:
+        indexes = {
+            row["name"]
+            for row in database.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index'"
+            ).fetchall()
+        }
+        assert {"idx_runs_commit_id", "idx_runs_model"} <= indexes
+
         cid1 = database.insert_commit(
             source="import",
             repo="demo",

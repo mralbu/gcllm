@@ -22,6 +22,14 @@ description: Draft git commit messages via `llm`, log outcomes to SQLite, and be
 
 Note: `--db PATH` is a top-level option and must precede subcommands (e.g. `gcllm --db PATH evals db stats`).
 
+## Model backends
+
+Model values (`-m`, `GCLLM_MODEL`, `GCLLM_JUDGE`, `config.toml`) default to Simon Willison's `llm` CLI. Prefix a model spec to route to another CLI backend:
+
+- `MODEL` or `llm:MODEL` — `llm -m MODEL` (default).
+- `claude` or `claude:MODEL` — `claude -p` (non-interactive, tools disabled, no session persistence; omit `:MODEL` for Claude's default).
+- `agy` or `agy:MODEL` — `agy -p` (non-interactive; omit `:MODEL` for agy's default).
+
 ## Configuration & environment variables
 
 Settings resolve as CLI flag → env var → `config.toml` → `prompts/{commit,split,judge}.md` → default. Supported `config.toml` keys: `model`, `prompt`, `split_prompt`, `default_action` (`y`/`yes`, `e`/`edit`, `n`/`no`, `a`/`abort`), `judge_model`, `judge_prompt`, and `db`. Relative prompt paths in `config.toml` resolve from the config directory.

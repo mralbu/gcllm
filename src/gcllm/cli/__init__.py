@@ -76,7 +76,11 @@ def _log_live_outcome(
 
 @click.group(invoke_without_command=True, context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(package_name="gcllm")
-@click.option("-m", "--model", help="Model name for `llm` (or $GCLLM_MODEL / config.toml).")
+@click.option(
+    "-m",
+    "--model",
+    help="Model spec (`llm`, `claude[:MODEL]`, `agy[:MODEL]`; or $GCLLM_MODEL / config.toml).",
+)
 @click.option("-p", "--prompt", "prompt_name", help="Prompt name or .md path.")
 @click.option("--no-log", is_flag=True, help="Do not record this commit in the SQLite database.")
 @click.option("--db", "db_path", type=click.Path(path_type=Path), help="SQLite DB path override.")
@@ -88,7 +92,7 @@ def cli(
     no_log: bool,
     db_path: Path | None,
 ) -> None:
-    """Draft a commit message with `llm`, confirm or edit, commit, and log the outcome."""
+    """Draft a commit message, confirm or edit, commit, and log the outcome."""
     ctx.ensure_object(dict)
     ctx.obj["db_path"] = db_path
     if ctx.invoked_subcommand is not None:
@@ -142,7 +146,11 @@ def _draft_input() -> str:
 
 
 @cli.command("draft")
-@click.option("-m", "--model", help="Model name for `llm` (or $GCLLM_MODEL / config.toml).")
+@click.option(
+    "-m",
+    "--model",
+    help="Model spec (`llm`, `claude[:MODEL]`, `agy[:MODEL]`; or $GCLLM_MODEL / config.toml).",
+)
 @click.option("-p", "--prompt", "prompt_name", help="Prompt name or .md path.")
 def draft_cmd(model: str | None, prompt_name: str | None) -> None:
     """Draft a commit message to stdout from piped stdin or staged changes."""
@@ -179,12 +187,16 @@ def _echo_created_commit(outcome: git.CommitOutcome) -> None:
 
 
 @cli.command("split")
-@click.option("-m", "--model", help="Model name for `llm` (or $GCLLM_MODEL / config.toml).")
+@click.option(
+    "-m",
+    "--model",
+    help="Model spec (`llm`, `claude[:MODEL]`, `agy[:MODEL]`; or $GCLLM_MODEL / config.toml).",
+)
 @click.option("-p", "--prompt", "prompt_name", help="Split prompt name or .md path.")
 @click.option("--dry-run", is_flag=True, help="Print the proposed split plan without committing.")
 @click.option("-y", "--yes", is_flag=True, help="Create commits without confirmation prompt.")
 def split_cmd(model: str | None, prompt_name: str | None, dry_run: bool, yes: bool) -> None:
-    """Group working-tree changes into sensible atomic commits with `llm`."""
+    """Group working-tree changes into sensible atomic commits."""
     cfg = load_config()
     try:
         chosen_model = model or cfg.model.value

@@ -120,7 +120,12 @@ def import_cmd(
 
 
 @evals_group.command("run")
-@click.option("-m", "--model", required=True, help="Model name for `llm` to benchmark.")
+@click.option(
+    "-m",
+    "--model",
+    required=True,
+    help="Model spec to benchmark (`llm` model, `claude[:MODEL]`, or `agy[:MODEL]`).",
+)
 @click.option("-p", "--prompt", "prompt_name", help="Prompt name or .md path.")
 @click.option("--limit", type=int, help="Maximum number of commits to evaluate.")
 @click.pass_context
@@ -195,7 +200,12 @@ def review_cmd(ctx: click.Context, model: str | None, limit: int) -> None:
 
 
 @evals_group.command("judge")
-@click.option("-m", "--model", "judge_model", help="Judge model for `llm` (or $GCLLM_JUDGE).")
+@click.option(
+    "-m",
+    "--model",
+    "judge_model",
+    help="Judge model spec (`llm` model, `claude[:MODEL]`, `agy[:MODEL]`; or $GCLLM_JUDGE).",
+)
 @click.option("-p", "--prompt", "prompt_name", help="Judge prompt name or path.")
 @click.option("--limit", type=int, help="Maximum runs to grade.")
 @click.pass_context

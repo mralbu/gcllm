@@ -175,6 +175,7 @@ def starter_toml(
     return (
         "# gcllm configuration (CLI flags and GCLLM_* env vars override these).\n"
         "# Uncomment any line to override its default.\n"
+        "# Models default to `llm`; prefix with `claude[:MODEL]`, `agy[:MODEL]`, or `llm:MODEL`.\n"
         f'# model = "{runner.DEFAULT_MODEL}"\n'
         f'# default_action = "{DEFAULT_ACTION}"  # y/yes, e/edit, n/no, a/abort\n'
         f'# judge_model = "{runner.DEFAULT_JUDGE_MODEL}"\n'

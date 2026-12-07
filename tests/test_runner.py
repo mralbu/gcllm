@@ -3,6 +3,7 @@
 import json
 import subprocess
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from hypothesis import given
@@ -141,3 +142,146 @@ def test_parse_json_object_extracts_embedded_object(
     }
     raw = f"<think>plan</think>\n{prefix}\n```json\n{json.dumps(payload)}\n```\n{suffix}"
     assert runner._parse_json_object(raw) == payload
+
+
+@given(
+    backend=st.sampled_from(["claude", "agy"]),
+    model=st.text(
+        alphabet=st.characters(blacklist_categories=("Cs",), blacklist_characters="\r\n"),
+        min_size=1,
+        max_size=40,
+    ).filter(lambda s: s.strip() != ""),
+)
+def test_parse_model_spec_prefixed_agent_backends(
+    backend: Literal["claude", "agy"], model: str
+) -> None:
+    assert runner.parse_model_spec(backend) == runner.ModelSpec(backend, None)
+    assert runner.parse_model_spec(f"{backend}:") == runner.ModelSpec(backend, None)
+    assert runner.parse_model_spec(f"  {backend}:{model}  ") == runner.ModelSpec(
+        backend, model.strip()
+    )
+
+
+@given(
+    model=st.text(
+        alphabet=st.characters(blacklist_categories=("Cs",), blacklist_characters="\r\n"),
+        min_size=1,
+        max_size=40,
+    ).filter(
+        lambda s: (
+            s.strip() != ""
+            and s.strip() not in {"claude", "agy"}
+            and not s.strip().startswith(("llm:", "claude:", "agy:"))
+        )
+    ),
+)
+def test_parse_model_spec_defaults_to_llm(model: str) -> None:
+    expected = runner.ModelSpec("llm", model.strip())
+    assert runner.parse_model_spec(model) == expected
+    assert runner.parse_model_spec(f"llm:{model}") == expected
+
+
+def test_parse_model_spec_rejects_empty() -> None:
+    with pytest.raises(runner.RunnerError, match="cannot be empty"):
+        runner.parse_model_spec("   ")
+    with pytest.raises(runner.RunnerError, match="missing model name"):
+        runner.parse_model_spec("llm:")
+    with pytest.raises(runner.RunnerError, match="missing model name"):
+        runner.parse_model_spec("llm:   ")
+
+
+def test_generate_commit_and_json_claude_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: list[tuple[list[str], str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        stdin_text = kwargs.get("input")
+        assert isinstance(stdin_text, str)
+        captured.append((cmd, stdin_text))
+        if "Respond with ONLY a single valid JSON object" in cmd[cmd.index("--system-prompt") + 1]:
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"ok": true}', stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="feat: support claude\n", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    prompt = runner.load_prompt("commit")
+
+    gen_default = runner.generate_commit("diff-body", "claude", prompt)
+    assert gen_default.text == "feat: support claude"
+    cmd0, stdin0 = captured[0]
+    assert cmd0[0] == "claude"
+    assert "-p" in cmd0
+    assert "--tools" in cmd0
+    assert cmd0[cmd0.index("--tools") + 1] == ""
+    assert "--no-session-persistence" in cmd0
+    assert "--model" not in cmd0
+    assert stdin0 == "diff-body"
+
+    gen_named = runner.generate_commit("diff-body", "claude:haiku", prompt)
+    assert gen_named.text == "feat: support claude"
+    cmd1, _ = captured[1]
+    assert cmd1[cmd1.index("--model") + 1] == "haiku"
+
+    data, _ = runner.generate_json(
+        "judge-in", "claude:sonnet", runner.load_prompt("judge"), "ok bool"
+    )
+    assert data == {"ok": True}
+    cmd2, stdin2 = captured[2]
+    assert cmd2[0] == "claude"
+    assert cmd2[cmd2.index("--model") + 1] == "sonnet"
+    assert "ok bool" in cmd2[cmd2.index("--system-prompt") + 1]
+    assert stdin2 == "judge-in"
+
+
+def test_generate_commit_and_json_agy_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: list[tuple[list[str], str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        stdin_text = kwargs.get("input")
+        assert isinstance(stdin_text, str)
+        captured.append((cmd, stdin_text))
+        prompt_arg = next(arg for arg in cmd if arg.startswith("-p="))
+        if "Respond with ONLY a single valid JSON object" in prompt_arg:
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout='```json\n{"ok": true}\n```', stderr=""
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout="fix: support agy\n", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    prompt = runner.load_prompt("commit")
+
+    gen_default = runner.generate_commit("diff-body", "agy", prompt)
+    assert gen_default.text == "fix: support agy"
+    cmd0, stdin0 = captured[0]
+    assert cmd0[:4] == ["agy", "--output-format", "text", "--disable-slash-commands"]
+    assert "--model" not in cmd0
+    assert cmd0[-1].startswith("-p=")
+    assert prompt.text in cmd0[-1]
+    assert "diff-body" in cmd0[-1]
+    assert stdin0 == ""
+
+    gen_named = runner.generate_commit("diff-body", "agy:gemini-flash", prompt)
+    assert gen_named.text == "fix: support agy"
+    cmd1, _ = captured[1]
+    assert cmd1[cmd1.index("--model") + 1] == "gemini-flash"
+
+    data, _ = runner.generate_json(
+        "judge-in", "agy:gemini-pro", runner.load_prompt("judge"), "ok bool"
+    )
+    assert data == {"ok": True}
+    cmd2, stdin2 = captured[2]
+    assert cmd2[0] == "agy"
+    assert cmd2[cmd2.index("--model") + 1] == "gemini-pro"
+    assert "ok bool" in cmd2[-1]
+    assert "judge-in" in cmd2[-1]
+    assert stdin2 == ""
+
+
+def test_missing_backend_executable_raises_runner_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise FileNotFoundError("not found")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    prompt = runner.load_prompt("commit")
+
+    for spec, exe in (("claude", "claude"), ("agy", "agy"), ("gpt-4o", "llm")):
+        with pytest.raises(runner.RunnerError, match=f"`{exe}` executable not found"):
+            runner.generate_commit("diff", spec, prompt)

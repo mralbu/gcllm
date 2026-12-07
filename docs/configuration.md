@@ -25,11 +25,12 @@ gcllm config edit commit      # copy (if needed) and open prompts/commit.md in $
 
 | `config.toml` key | Environment variable | Default | Description |
 | --- | --- | --- | --- |
-| `model` | `GCLLM_MODEL` | `gemini/gemini-flash-lite-latest` | Default model for `gcllm`, `draft`, and `split`. |
+| `backend` | `GCLLM_BACKEND` | `llm` | Default CLI backend for unprefixed models: `llm`, `claude`, or `agy`. Prefix any model with `llm:`, `claude:`, or `agy:` to override. |
+| `model` | `GCLLM_MODEL` | `gemini/gemini-flash-lite-latest` | Default model for `gcllm`, `draft`, and `split` (defaults to the backend's own default for `claude`/`agy`). |
 | `prompt` | — | `commit` | Built-in prompt name or path to a `.md` file for commit drafting. |
 | `split_prompt` | — | `split` | Built-in prompt name or path to a `.md` file for `gcllm split`. |
 | `default_action` | `GCLLM_DEFAULT_ACTION` | `n` | Default choice at the commit prompt: `y`/`yes`, `e`/`edit`, `n`/`no`, or `a`/`abort`. |
-| `judge_model` | `GCLLM_JUDGE` | `gemini/gemini-flash-latest` | Default model for `gcllm evals judge`. |
+| `judge_model` | `GCLLM_JUDGE` | `gemini/gemini-flash-latest` | Default model for `gcllm evals judge` (defaults to the backend's own default for `claude`/`agy`). |
 | `judge_prompt` | — | `judge` | Built-in prompt name or path to a `.md` file for judging. |
 | `db` | `GCLLM_DB` | `~/.local/share/gcllm/gcllm.db` | Path to the SQLite database. |
 | *(config path)* | `GCLLM_CONFIG` | `~/.config/gcllm/config.toml` | Path to `config.toml` itself. |

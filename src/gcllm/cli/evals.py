@@ -132,6 +132,7 @@ def import_cmd(
 def eval_cmd(ctx: click.Context, model: str, prompt_name: str | None, limit: int | None) -> None:
     """Run MODEL across all logged commits not yet evaluated for this model and prompt."""
     cfg = load_config()
+    chosen_model = runner.qualify_model(model, cfg.default_backend)
     try:
         prompt = runner.load_prompt(prompt_name or cfg.prompt.value)
     except runner.RunnerError as err:
@@ -139,13 +140,15 @@ def eval_cmd(ctx: click.Context, model: str, prompt_name: str | None, limit: int
         sys.exit(1)
 
     with db_mod.Database(effective_db(ctx, cfg)) as database:
-        pending = database.commits_pending_eval(model, prompt.sha, limit=limit)
+        pending = database.commits_pending_eval(chosen_model, prompt.sha, limit=limit)
         if not pending:
             click.echo("Nothing to evaluate (all commits already evaluated for this model/prompt).")
             return
         for idx, commit in enumerate(pending, start=1):
             try:
-                _, draft, latency_ms, rule = evals.evaluate_commit(database, commit, model, prompt)
+                _, draft, latency_ms, rule = evals.evaluate_commit(
+                    database, commit, chosen_model, prompt
+                )
             except runner.RunnerError as err:
                 click.echo(f"[{idx}/{len(pending)}] error: {err}", err=True)
                 continue
@@ -160,8 +163,9 @@ def eval_cmd(ctx: click.Context, model: str, prompt_name: str | None, limit: int
 def review_cmd(ctx: click.Context, model: str | None, limit: int) -> None:
     """Interactively hand-grade drafts for error analysis and judge calibration."""
     cfg = load_config()
+    chosen_model = runner.qualify_model(model, cfg.default_backend) if model else None
     with db_mod.Database(effective_db(ctx, cfg)) as database:
-        pending = database.runs_pending_grade("human", model=model, limit=limit)
+        pending = database.runs_pending_grade("human", model=chosen_model, limit=limit)
         if not pending:
             click.echo("No unreviewed runs found.")
             return
@@ -214,7 +218,7 @@ def judge_cmd(
 ) -> None:
     """Grade ungraded runs with an LLM judge and report agreement with your human reviews."""
     cfg = load_config()
-    chosen = judge_model or cfg.judge_model.value
+    chosen = runner.qualify_model(judge_model or cfg.judge_model.value, cfg.default_backend)
     grader = f"judge:{chosen}"
     try:
         prompt = runner.load_prompt(prompt_name or cfg.judge_prompt.value)

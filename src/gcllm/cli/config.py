@@ -40,6 +40,7 @@ def config_show_cmd() -> None:
     status = "exists" if path.is_file() else "not created"
     click.echo(f"config:         {path} ({status})")
     rows = (
+        ("backend", cfg.backend),
         ("model", cfg.model),
         ("prompt", cfg.prompt),
         ("split_prompt", cfg.split_prompt),

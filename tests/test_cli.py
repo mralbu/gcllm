@@ -77,6 +77,7 @@ def test_completions_command(shell: str) -> None:
 def test_config_path_show_and_edit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg_file = tmp_path / "config.toml"
     monkeypatch.setenv("GCLLM_CONFIG", str(cfg_file))
+    monkeypatch.delenv("GCLLM_BACKEND", raising=False)
     monkeypatch.delenv("GCLLM_MODEL", raising=False)
     monkeypatch.setattr(cli.click, "edit", lambda **_: None)
 
@@ -92,6 +93,8 @@ def test_config_path_show_and_edit(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     res = cli_runner.invoke(cli.cli, ["config", "show"])
     assert res.exit_code == 0, res.output
     assert "(exists)" in res.output
+    assert "backend:" in res.output
+    assert "llm (default)" in res.output
     assert "default_action:" in res.output
     assert "(default)" in res.output
 
@@ -768,3 +771,37 @@ def test_evals_import_jsonl_rejects_conflicting_flags_and_bad_input(tmp_path: Pa
     )
     assert res.exit_code == 1
     assert "invalid JSON" in res.output
+
+
+def test_draft_respects_configured_backend_and_prefix_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text('backend = "claude"\n', encoding="utf-8")
+    seen_models: list[str] = []
+
+    def fake_generate(_diff: str, model: str, _prompt: runner.PromptSpec) -> runner.Generation:
+        seen_models.append(model)
+        return runner.Generation(text="feat: add backend config", latency_ms=30)
+
+    monkeypatch.setenv("GCLLM_CONFIG", str(cfg_file))
+    monkeypatch.delenv("GCLLM_BACKEND", raising=False)
+    monkeypatch.delenv("GCLLM_MODEL", raising=False)
+    monkeypatch.setattr(runner, "generate_commit", fake_generate)
+
+    diff_text = "diff --git a/a.py b/a.py\n+x = 1\n"
+    cli_runner = CliRunner()
+
+    # Default model uses configured backend's default.
+    res = cli_runner.invoke(cli.cli, ["draft"], input=diff_text)
+    assert res.exit_code == 0, res.output
+
+    # Unprefixed -m inherits configured backend.
+    res = cli_runner.invoke(cli.cli, ["draft", "-m", "haiku"], input=diff_text)
+    assert res.exit_code == 0, res.output
+
+    # Explicit prefix overrides configured backend.
+    res = cli_runner.invoke(cli.cli, ["draft", "-m", "llm:qwen3:1.7b"], input=diff_text)
+    assert res.exit_code == 0, res.output
+
+    assert seen_models == ["claude", "claude:haiku", "llm:qwen3:1.7b"]

@@ -24,18 +24,19 @@ Note: `--db PATH` is a top-level option and must precede subcommands (e.g. `gcll
 
 ## Model backends
 
-Model values (`-m`, `GCLLM_MODEL`, `GCLLM_JUDGE`, `config.toml`) default to Simon Willison's `llm` CLI. Prefix a model spec to route to another CLI backend:
+Model values (`-m`, `GCLLM_MODEL`, `GCLLM_JUDGE`, `config.toml`) use the configured `backend` (`llm` by default; configurable via `backend` in `config.toml` or `GCLLM_BACKEND`). Prefix a model spec to override the backend per model:
 
-- `MODEL` or `llm:MODEL` — `llm -m MODEL` (default).
+- `MODEL` or `llm:MODEL` — `llm -m MODEL` (default when `backend = "llm"`).
 - `claude` or `claude:MODEL` — `claude -p` (non-interactive, tools disabled, no session persistence; omit `:MODEL` for Claude's default).
 - `agy` or `agy:MODEL` — `agy -p` (non-interactive; omit `:MODEL` for agy's default).
 
 ## Configuration & environment variables
 
-Settings resolve as CLI flag → env var → `config.toml` → `prompts/{commit,split,judge}.md` → default. Supported `config.toml` keys: `model`, `prompt`, `split_prompt`, `default_action` (`y`/`yes`, `e`/`edit`, `n`/`no`, `a`/`abort`), `judge_model`, `judge_prompt`, and `db`. Relative prompt paths in `config.toml` resolve from the config directory.
+Settings resolve as CLI flag → env var → `config.toml` → `prompts/{commit,split,judge}.md` → default. Supported `config.toml` keys: `backend` (`llm`, `claude`, `agy`), `model`, `prompt`, `split_prompt`, `default_action` (`y`/`yes`, `e`/`edit`, `n`/`no`, `a`/`abort`), `judge_model`, `judge_prompt`, and `db`. Relative prompt paths in `config.toml` resolve from the config directory.
 
 - `GCLLM_CONFIG`: path to `config.toml` (default: `~/.config/gcllm/config.toml`).
-- `GCLLM_MODEL`: default model for `gcllm` (fallback: `gemini/gemini-flash-lite-latest`).
+- `GCLLM_BACKEND`: default backend for unprefixed models (`llm`, `claude`, or `agy`; fallback: `llm`).
+- `GCLLM_MODEL`: default model for `gcllm` (fallback: `gemini/gemini-flash-lite-latest` for `llm`, or the backend's default).
 - `GCLLM_DEFAULT_ACTION`: default commit prompt action (`y`/`yes`, `e`/`edit`, `n`/`no`, `a`/`abort`; fallback: `n`).
-- `GCLLM_JUDGE`: default model for `gcllm evals judge` (fallback: `gemini/gemini-flash-latest`).
+- `GCLLM_JUDGE`: default model for `gcllm evals judge` (fallback: `gemini/gemini-flash-latest` for `llm`, or the backend's default).
 - `GCLLM_DB`: SQLite database path (default: `~/.local/share/gcllm/gcllm.db`).

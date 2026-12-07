@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 Backend = Literal["llm", "claude", "agy"]
+BACKENDS: tuple[Backend, ...] = ("llm", "claude", "agy")
+DEFAULT_BACKEND: Backend = "llm"
 DEFAULT_MODEL = "gemini/gemini-flash-lite-latest"
 DEFAULT_JUDGE_MODEL = "gemini/gemini-flash-latest"
 COMMIT_INSTRUCTION = "Generate a concise conventional commit message for this diff:"
@@ -34,8 +36,8 @@ class ModelSpec:
     model: str | None
 
 
-def parse_model_spec(raw: str) -> ModelSpec:
-    """Parse a model spec (`claude[:MODEL]`, `agy[:MODEL]`, `llm:MODEL`, or bare `llm` model)."""
+def parse_model_spec(raw: str, *, default_backend: Backend = DEFAULT_BACKEND) -> ModelSpec:
+    """Parse a model spec (`claude[:MODEL]`, `agy[:MODEL]`, `llm:MODEL`, or unprefixed model)."""
     text = raw.strip()
     if not text:
         raise RunnerError("model name cannot be empty")
@@ -48,7 +50,18 @@ def parse_model_spec(raw: str) -> ModelSpec:
         if backend == "llm" and model_name is None:
             raise RunnerError("missing model name after 'llm:'")
         return ModelSpec(backend, model_name)
-    return ModelSpec("llm", text)
+    return ModelSpec(default_backend, text)
+
+
+def qualify_model(raw: str, default_backend: Backend = DEFAULT_BACKEND) -> str:
+    """Qualify an unprefixed model spec with `default_backend` when not using `llm`."""
+    text = raw.strip()
+    if not text or default_backend == "llm" or text in {"claude", "agy"}:
+        return text
+    prefix, sep, _ = text.partition(":")
+    if sep and prefix in _PREFIX_BACKENDS:
+        return text
+    return f"{default_backend}:{text}"
 
 
 @dataclass(frozen=True)

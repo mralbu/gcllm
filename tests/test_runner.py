@@ -190,6 +190,41 @@ def test_parse_model_spec_rejects_empty() -> None:
         runner.parse_model_spec("llm:   ")
 
 
+@given(
+    default_backend=st.sampled_from(runner.BACKENDS),
+    model=st.text(
+        alphabet=st.characters(blacklist_categories=("Cs",), blacklist_characters="\r\n"),
+        min_size=1,
+        max_size=40,
+    ).filter(
+        lambda s: (
+            s.strip() != ""
+            and s.strip() not in {"claude", "agy"}
+            and not s.strip().startswith(("llm:", "claude:", "agy:"))
+        )
+    ),
+)
+def test_qualify_model_matches_parse_model_spec_with_default_backend(
+    default_backend: runner.Backend, model: str
+) -> None:
+    qualified = runner.qualify_model(model, default_backend)
+    assert runner.parse_model_spec(qualified) == runner.parse_model_spec(
+        model, default_backend=default_backend
+    )
+    # Explicit prefixes override default_backend.
+    for prefix in ("llm", "claude", "agy"):
+        prefixed = f"{prefix}:{model}"
+        assert runner.qualify_model(prefixed, default_backend) == prefixed.strip()
+        assert runner.parse_model_spec(
+            prefixed, default_backend=default_backend
+        ) == runner.ModelSpec(prefix, model.strip())
+    for bare in ("claude", "agy"):
+        assert runner.qualify_model(bare, default_backend) == bare
+        assert runner.parse_model_spec(bare, default_backend=default_backend) == runner.ModelSpec(
+            bare, None
+        )
+
+
 def test_generate_commit_and_json_claude_backend(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: list[tuple[list[str], str]] = []
 

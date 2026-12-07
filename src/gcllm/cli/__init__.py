@@ -99,7 +99,7 @@ def cli(
         return
     cfg = load_config()
     try:
-        chosen_model = model or cfg.model.value
+        chosen_model = runner.qualify_model(model or cfg.model.value, cfg.default_backend)
         prompt = runner.load_prompt(prompt_name or cfg.prompt.value)
         root = git.repo_root(Path.cwd())
         change = git.staged_change(root)
@@ -156,7 +156,7 @@ def draft_cmd(model: str | None, prompt_name: str | None) -> None:
     """Draft a commit message to stdout from piped stdin or staged changes."""
     cfg = load_config()
     try:
-        chosen_model = model or cfg.model.value
+        chosen_model = runner.qualify_model(model or cfg.model.value, cfg.default_backend)
         prompt = runner.load_prompt(prompt_name or cfg.prompt.value)
         diff_input = _draft_input()
         gen = runner.generate_commit(diff_input, chosen_model, prompt)
@@ -199,7 +199,7 @@ def split_cmd(model: str | None, prompt_name: str | None, dry_run: bool, yes: bo
     """Group working-tree changes into sensible atomic commits."""
     cfg = load_config()
     try:
-        chosen_model = model or cfg.model.value
+        chosen_model = runner.qualify_model(model or cfg.model.value, cfg.default_backend)
         prompt = runner.load_prompt(prompt_name or cfg.split_prompt.value)
         root = git.repo_root(Path.cwd())
         changes = git.working_tree_changes(root)

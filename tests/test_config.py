@@ -10,10 +10,12 @@ from gcllm import config
 
 
 def test_config_default_judge_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GCLLM_BACKEND", raising=False)
     monkeypatch.delenv("GCLLM_JUDGE", raising=False)
 
     loaded = config.load(tmp_path / "missing.toml")
 
+    assert loaded.backend == config.Setting("llm", "default")
     assert loaded.judge_model == config.Setting("gemini/gemini-flash-latest", "default")
 
 
@@ -52,6 +54,7 @@ def test_ensure_file_creates_valid_starter(tmp_path: Path) -> None:
     assert created == target
     assert config.read_file(created) == {}
     text = created.read_text(encoding="utf-8")
+    assert '# backend = "llm"' in text
     assert '# prompt = "commit"' in text
     assert '# split_prompt = "split"' in text
     assert '# default_action = "n"' in text
@@ -166,4 +169,61 @@ def test_default_action_precedence_and_validation(
     monkeypatch.delenv("GCLLM_DEFAULT_ACTION")
     cfg_file.write_text('default_action = "maybe"\n', encoding="utf-8")
     with pytest.raises(config.ConfigError, match="invalid default_action"):
+        config.read_file(cfg_file)
+
+
+@given(
+    backend=st.sampled_from(["llm", "claude", "agy"]),
+    pad_left=st.text(alphabet=" \t", max_size=3),
+    pad_right=st.text(alphabet=" \t", max_size=3),
+    upper=st.booleans(),
+)
+def test_normalize_backend_accepts_all_backends_case_and_whitespace_insensitively(
+    backend: str, pad_left: str, pad_right: str, upper: bool
+) -> None:
+    raw = f"{pad_left}{backend.upper() if upper else backend}{pad_right}"
+    assert config.normalize_backend(raw) == backend
+
+
+@given(
+    bad=st.text().filter(lambda s: s.strip().lower() not in {"llm", "claude", "agy"}),
+)
+def test_normalize_backend_rejects_invalid_strings(bad: str) -> None:
+    with pytest.raises(config.ConfigError, match="invalid backend"):
+        config.normalize_backend(bad)
+
+
+def test_backend_precedence_defaults_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_file = tmp_path / "config.toml"
+    monkeypatch.setenv("GCLLM_CONFIG", str(cfg_file))
+    monkeypatch.delenv("GCLLM_BACKEND", raising=False)
+    monkeypatch.delenv("GCLLM_MODEL", raising=False)
+    monkeypatch.delenv("GCLLM_JUDGE", raising=False)
+
+    loaded = config.load()
+    assert loaded.backend == config.Setting("llm", "default")
+    assert loaded.default_backend == "llm"
+
+    cfg_file.write_text('backend = "claude"\n', encoding="utf-8")
+    loaded = config.load()
+    assert loaded.backend == config.Setting("claude", "config")
+    assert loaded.default_backend == "claude"
+    assert loaded.model == config.Setting("claude", "default")
+    assert loaded.judge_model == config.Setting("claude", "default")
+
+    monkeypatch.setenv("GCLLM_BACKEND", "AGY")
+    loaded = config.load()
+    assert loaded.backend == config.Setting("agy", "env")
+    assert loaded.model == config.Setting("agy", "default")
+    assert loaded.judge_model == config.Setting("agy", "default")
+
+    monkeypatch.setenv("GCLLM_BACKEND", "bogus")
+    with pytest.raises(config.ConfigError, match="invalid backend"):
+        config.load()
+
+    monkeypatch.delenv("GCLLM_BACKEND")
+    cfg_file.write_text('backend = "bogus"\n', encoding="utf-8")
+    with pytest.raises(config.ConfigError, match="invalid backend"):
         config.read_file(cfg_file)

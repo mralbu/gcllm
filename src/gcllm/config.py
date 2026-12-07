@@ -21,6 +21,8 @@ ACTION_ALIASES: dict[str, str] = {
     "abort": "a",
 }
 
+BACKEND_MAP: dict[str, runner.Backend] = {name: name for name in runner.BACKENDS}
+
 BUILTIN_PROMPTS: tuple[tuple[str, str], ...] = (
     ("prompt", "commit"),
     ("split_prompt", "split"),
@@ -29,7 +31,16 @@ BUILTIN_PROMPTS: tuple[tuple[str, str], ...] = (
 PROMPT_NAMES = frozenset(name for _, name in BUILTIN_PROMPTS)
 
 VALID_KEYS = frozenset(
-    {"model", "prompt", "split_prompt", "default_action", "judge_model", "judge_prompt", "db"}
+    {
+        "backend",
+        "model",
+        "prompt",
+        "split_prompt",
+        "default_action",
+        "judge_model",
+        "judge_prompt",
+        "db",
+    }
 )
 
 
@@ -45,6 +56,7 @@ class Setting:
 
 @dataclass(frozen=True)
 class Config:
+    backend: Setting
     model: Setting
     prompt: Setting
     split_prompt: Setting
@@ -52,6 +64,10 @@ class Config:
     judge_model: Setting
     judge_prompt: Setting
     db: Setting
+
+    @property
+    def default_backend(self) -> runner.Backend:
+        return normalize_backend(self.backend.value)
 
     @property
     def db_path(self) -> Path:
@@ -67,6 +83,15 @@ class Config:
         if name not in mapping:
             raise ConfigError(f"unknown prompt name {name!r}: expected commit, split, or judge")
         return mapping[name]
+
+
+def normalize_backend(value: str) -> runner.Backend:
+    """Normalize a model backend name (`llm`, `claude`, `agy`)."""
+    normalized = BACKEND_MAP.get(value.strip().lower())
+    if normalized is None:
+        allowed = ", ".join(runner.BACKENDS)
+        raise ConfigError(f"invalid backend {value!r}: expected one of {allowed}")
+    return normalized
 
 
 def normalize_action(value: str) -> str:
@@ -105,7 +130,12 @@ def read_file(path: Path | None = None) -> dict[str, str]:
     for key, val in raw.items():
         if not isinstance(val, str) or not val.strip():
             raise ConfigError(f"key {key!r} in {target} must be a non-empty string")
-        parsed[key] = normalize_action(val) if key == "default_action" else val.strip()
+        if key == "default_action":
+            parsed[key] = normalize_action(val)
+        elif key == "backend":
+            parsed[key] = normalize_backend(val)
+        else:
+            parsed[key] = val.strip()
     return parsed
 
 
@@ -140,13 +170,18 @@ def load(path: Path | None = None) -> Config:
     config_dir = target.parent
     file_data = read_file(target)
     default_db = str(db_mod.default_db_path())
+    raw_backend = _resolve("backend", runner.DEFAULT_BACKEND, file_data, "GCLLM_BACKEND")
+    backend = normalize_backend(raw_backend.value)
+    default_model = runner.DEFAULT_MODEL if backend == "llm" else backend
+    default_judge = runner.DEFAULT_JUDGE_MODEL if backend == "llm" else backend
     action = _resolve("default_action", DEFAULT_ACTION, file_data, "GCLLM_DEFAULT_ACTION")
     return Config(
-        model=_resolve("model", runner.DEFAULT_MODEL, file_data, "GCLLM_MODEL"),
+        backend=Setting(backend, raw_backend.source),
+        model=_resolve("model", default_model, file_data, "GCLLM_MODEL"),
         prompt=_resolve_prompt("prompt", "commit", file_data, config_dir),
         split_prompt=_resolve_prompt("split_prompt", "split", file_data, config_dir),
         default_action=Setting(normalize_action(action.value), action.source),
-        judge_model=_resolve("judge_model", runner.DEFAULT_JUDGE_MODEL, file_data, "GCLLM_JUDGE"),
+        judge_model=_resolve("judge_model", default_judge, file_data, "GCLLM_JUDGE"),
         judge_prompt=_resolve_prompt("judge_prompt", "judge", file_data, config_dir),
         db=_resolve("db", default_db, file_data, "GCLLM_DB"),
     )
@@ -175,7 +210,8 @@ def starter_toml(
     return (
         "# gcllm configuration (CLI flags and GCLLM_* env vars override these).\n"
         "# Uncomment any line to override its default.\n"
-        "# Models default to `llm`; prefix with `claude[:MODEL]`, `agy[:MODEL]`, or `llm:MODEL`.\n"
+        f'# backend = "{runner.DEFAULT_BACKEND}"  # llm, claude, or agy\n'
+        "# Prefix a model with `llm:MODEL`, `claude[:MODEL]`, or `agy[:MODEL]` to override.\n"
         f'# model = "{runner.DEFAULT_MODEL}"\n'
         f'# default_action = "{DEFAULT_ACTION}"  # y/yes, e/edit, n/no, a/abort\n'
         f'# judge_model = "{runner.DEFAULT_JUDGE_MODEL}"\n'

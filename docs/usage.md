@@ -1,6 +1,6 @@
 # Daily usage
 
-`gcllm` drafts [Conventional Commit](https://www.conventionalcommits.org/) messages from your git diff using whatever models you have configured in [`llm`](https://llm.datasette.io/).
+`gcllm` drafts [Conventional Commit](https://www.conventionalcommits.org/) messages from your git diff using [`llm`](https://llm.datasette.io/) by default, with optional `claude` and `agy` CLI backends.
 
 ## Draft and commit staged changes
 
@@ -29,7 +29,7 @@ Every run is recorded in your local SQLite database along with whether you **acc
 gcllm --no-log
 ```
 
-## Pick a model or prompt
+## Pick a model, backend, or prompt
 
 Override the configured model or prompt for a single command:
 
@@ -38,7 +38,19 @@ gcllm -m qwen3:1.7b
 gcllm -p ./my-prompt.md
 ```
 
-Any model name that `llm` recognizes works (cloud or local via `llm-gemini`, `llm-ollama`, `llm-gguf`, etc.).
+By default, `gcllm` delegates to `llm`, so any model name `llm` recognizes works (cloud or local via `llm-gemini`, `llm-ollama`, `llm-gguf`, etc.).
+
+To route a command to another supported CLI backend, prefix the model spec:
+
+```sh
+gcllm -m claude               # Claude CLI default model
+gcllm -m claude:haiku         # specific Claude model
+gcllm -m agy                  # agy CLI default model
+gcllm -m agy:gemini-flash     # specific agy model
+gcllm -m llm:qwen3:1.7b       # explicit `llm` override
+```
+
+To switch the default backend for unprefixed models, set `backend` in `config.toml` or `GCLLM_BACKEND` (see [Configuration](configuration.md)).
 
 ## Print a draft without committing
 

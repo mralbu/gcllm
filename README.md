@@ -1,12 +1,12 @@
 # gcllm
 
-Draft git commit messages via Simon Willison's [`llm`](https://llm.datasette.io/), split messy working trees into atomic commits, log outcomes to SQLite, and benchmark small models on your own commits.
+Draft git commit messages via Simon Willison's [`llm`](https://llm.datasette.io/) (with optional `claude` and `agy` CLI backends), split messy working trees into atomic commits, log outcomes to SQLite, and benchmark small models on your own commits.
 
 ## Prerequisites
 
 - Python 3.13+
 - `git`
-- [`llm`](https://llm.datasette.io/) installed on your `PATH` with any model plugins you want to use (e.g. `llm-gemini`, `llm-ollama`, `llm-gguf`).
+- [`llm`](https://llm.datasette.io/) installed on your `PATH` with any model plugins you want to use (e.g. `llm-gemini`, `llm-ollama`, `llm-gguf`) — or another supported CLI backend (`claude` or `agy`).
 
 ## Installation
 
@@ -21,7 +21,8 @@ uv tool install "git+https://github.com/mralbu/gcllm"
 ```sh
 git add -u
 gcllm                              # draft, then accept (y), edit (e), or abort (n/a)
-gcllm -m qwen3:1.7b                # use any model `llm` knows
+gcllm -m qwen3:1.7b                # use any model `llm` knows (default backend)
+gcllm -m claude:haiku              # or prefix with `claude[:MODEL]` / `agy[:MODEL]`
 gcllm draft                        # print a draft without committing or logging
 git diff HEAD~1 | gcllm draft      # draft a message for any piped diff
 ```

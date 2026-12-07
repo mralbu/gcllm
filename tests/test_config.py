@@ -28,7 +28,7 @@ def test_config_precedence_env_over_file_over_default(
 
     loaded = config.load()
     assert loaded.model == config.Setting("from-file", "config")
-    assert loaded.prompt == config.Setting("custom.md", "config")
+    assert loaded.prompt == config.Setting(str(tmp_path / "custom.md"), "config")
     assert loaded.judge_model == config.Setting("from-env", "env")
     assert loaded.judge_prompt == config.Setting("judge", "default")
     assert loaded.split_prompt == config.Setting("split", "default")
@@ -74,10 +74,51 @@ def test_init_prompts_copies_builtins_and_wires_starter_toml(tmp_path: Path) -> 
         assert dest.parent == cfg_file.parent / "prompts"
 
     config.ensure_file(cfg_file, overwrite=True, prompt_paths=paths)
+    raw = cfg_file.read_text(encoding="utf-8")
+    assert 'prompt = "prompts/commit.md"' in raw
+    assert 'split_prompt = "prompts/split.md"' in raw
+    assert 'judge_prompt = "prompts/judge.md"' in raw
+
     loaded = config.load(cfg_file)
     assert loaded.prompt == config.Setting(str(paths["prompt"]), "config")
     assert loaded.split_prompt == config.Setting(str(paths["split_prompt"]), "config")
     assert loaded.judge_prompt == config.Setting(str(paths["judge_prompt"]), "config")
+
+
+def test_prompts_dir_auto_discovery_and_config_override(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "gcllm" / "config.toml"
+    commit_md = config.ensure_prompt_file("commit", cfg_file.parent)
+    split_md = config.ensure_prompt_file("split", cfg_file.parent)
+
+    # Without config.toml, files in prompts/ are auto-discovered.
+    loaded = config.load(cfg_file)
+    assert loaded.prompt == config.Setting(str(commit_md), "prompts dir")
+    assert loaded.split_prompt == config.Setting(str(split_md), "prompts dir")
+    assert loaded.judge_prompt == config.Setting("judge", "default")
+
+    # Explicit config.toml values override auto-discovery (built-in name, relative, absolute).
+    abs_judge = tmp_path / "abs-judge.md"
+    cfg_file.write_text(
+        f'prompt = "commit"\nsplit_prompt = "alt/split.md"\njudge_prompt = "{abs_judge}"\n',
+        encoding="utf-8",
+    )
+    loaded = config.load(cfg_file)
+    assert loaded.prompt == config.Setting("commit", "config")
+    assert loaded.split_prompt == config.Setting(str(cfg_file.parent / "alt/split.md"), "config")
+    assert loaded.judge_prompt == config.Setting(str(abs_judge), "config")
+
+
+def test_ensure_prompt_file_preserves_existing_and_validates_name(tmp_path: Path) -> None:
+    dest = config.ensure_prompt_file("commit", tmp_path)
+    dest.write_text("custom\n", encoding="utf-8")
+    assert config.ensure_prompt_file("commit", tmp_path) == dest
+    assert dest.read_text(encoding="utf-8") == "custom\n"
+
+    config.ensure_prompt_file("commit", tmp_path, overwrite=True)
+    assert "Conventional Commits" in dest.read_text(encoding="utf-8")
+
+    with pytest.raises(config.ConfigError, match="unknown prompt name"):
+        config.ensure_prompt_file("bogus", tmp_path)
 
 
 @given(

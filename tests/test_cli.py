@@ -177,6 +177,54 @@ def test_config_init_with_prompts(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert "Conventional Commits" in commit_md.read_text(encoding="utf-8")
 
 
+def test_config_edit_prompt_and_prompt_builtin_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_file = tmp_path / "cfg" / "config.toml"
+    monkeypatch.setenv("GCLLM_CONFIG", str(cfg_file))
+
+    edited: list[str] = []
+
+    def fake_edit(*, filename: str | None = None, **_: object) -> None:
+        assert filename is not None
+        edited.append(filename)
+        Path(filename).write_text("My custom split prompt.\n", encoding="utf-8")
+
+    monkeypatch.setattr(cli.click, "edit", fake_edit)
+    cli_runner = CliRunner()
+
+    # Before editing, config show labels default prompts as (built-in).
+    res = cli_runner.invoke(cli.cli, ["config", "show"])
+    assert res.exit_code == 0, res.output
+    assert "split (built-in)" in res.output
+
+    # `gcllm config edit split` creates prompts/split.md without touching config.toml.
+    res = cli_runner.invoke(cli.cli, ["config", "edit", "split"])
+    assert res.exit_code == 0, res.output
+    split_md = cfg_file.parent / "prompts" / "split.md"
+    assert edited == [str(split_md)]
+    assert not cfg_file.exists()
+
+    # Auto-discovered in `config show` and `config prompt split`.
+    res = cli_runner.invoke(cli.cli, ["config", "show"])
+    assert res.exit_code == 0, res.output
+    assert f"{split_md} (prompts dir)" in res.output
+
+    res = cli_runner.invoke(cli.cli, ["config", "prompt", "split"])
+    assert res.exit_code == 0, res.output
+    assert res.output.strip() == "My custom split prompt."
+
+    # `--builtin` still prints the bundled default.
+    res = cli_runner.invoke(cli.cli, ["config", "prompt", "split", "--builtin"])
+    assert res.exit_code == 0, res.output
+    assert "atomic git commits" in res.output
+
+    # `--builtin` rejects arbitrary file paths.
+    res = cli_runner.invoke(cli.cli, ["config", "prompt", str(split_md), "--builtin"])
+    assert res.exit_code == 1
+    assert "--builtin only applies" in res.output
+
+
 @pytest.mark.parametrize("user_input", ["\n", "n\n", "a\n"])
 def test_live_commit_abort_and_default_no(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, user_input: str

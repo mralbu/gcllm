@@ -18,6 +18,7 @@ gcllm config show             # print effective values and where each came from
 gcllm config init             # create a starter config.toml (asks before overwriting)
 gcllm config init -y          # overwrite without confirmation
 gcllm config edit             # open config.toml in $EDITOR and validate on save
+gcllm config edit commit      # copy (if needed) and open prompts/commit.md in $EDITOR
 ```
 
 ## Settings reference
@@ -45,17 +46,27 @@ judge_model = "gemini/gemini-flash-latest"
 
 `gcllm` ships with three built-in prompts: `commit`, `split`, and `judge`.
 
-Inspect any active or named prompt:
+The quickest way to customize one without touching `config.toml` is `gcllm config edit`:
 
 ```sh
-gcllm config prompt           # active commit prompt
-gcllm config prompt commit    # built-in commit prompt
-gcllm config prompt split     # built-in split prompt
-gcllm config prompt judge     # built-in judge prompt
-gcllm config prompt ./my.md   # any local file
+gcllm config edit commit      # creates ~/.config/gcllm/prompts/commit.md if missing and opens $EDITOR
+gcllm config edit split       # same for split.md
+gcllm config edit judge       # same for judge.md
 ```
 
-To copy all three built-in prompts into `~/.config/gcllm/prompts/` and automatically wire `config.toml` to them:
+Files placed at `~/.config/gcllm/prompts/{commit,split,judge}.md` are **auto-discovered** whenever the corresponding key is not overridden in `config.toml`. Delete the file to revert to the built-in default. Relative prompt paths in `config.toml` (such as `prompt = "prompts/commit.md"`) resolve from the config directory.
+
+Inspect any active or bundled built-in prompt:
+
+```sh
+gcllm config prompt                   # active commit prompt
+gcllm config prompt split             # active split prompt
+gcllm config prompt judge             # active judge prompt
+gcllm config prompt commit --builtin  # bundled default commit prompt
+gcllm config prompt ./my.md           # any local file
+```
+
+To copy all three built-in prompts into `~/.config/gcllm/prompts/` and wire `config.toml` to them with relative paths:
 
 ```sh
 gcllm config init --prompts

@@ -16,7 +16,7 @@ description: Draft git commit messages via `llm`, log outcomes to SQLite, and be
 - `gcllm evals judge [-m JUDGE_MODEL] [-p PROMPT] [--limit N]` — Grade ungraded runs with an LLM judge and print agreement against human reviews.
 - `gcllm evals report [--csv FILE]` — Print (and optionally export) a `model x prompt` summary table.
 - `gcllm evals db path | stats | log [-n 20] [--source live|import] [--repo NAME] [-m MODEL] | show [COMMIT_ID] [--diff] | datasette [--no-open] | shell | clear (--grader G | --model M | --all) [-y]` — Inspect, query, or selectively clear the SQLite evaluation database.
-- `gcllm config path | show | init [--prompts] [-y] | edit | prompt [NAME]` — Inspect, initialize/reset (optionally copying editable prompts), or edit `~/.config/gcllm/config.toml`, or print a prompt.
+- `gcllm config path | show | init [--prompts] [-y] | edit [config|commit|split|judge] | prompt [NAME] [--builtin]` — Inspect, initialize/reset (optionally copying editable prompts), or edit `~/.config/gcllm/config.toml` or a prompt file in `~/.config/gcllm/prompts/`, or print an active/built-in prompt.
 - `gcllm completions <bash|zsh|fish>` — Print shell completion script.
 - `gcllm skill [--install] [--skills-dir DIR]` — Print (or install) this agent skill guide.
 
@@ -24,7 +24,7 @@ Note: `--db PATH` is a top-level option and must precede subcommands (e.g. `gcll
 
 ## Configuration & environment variables
 
-Settings resolve as CLI flag → env var → `config.toml` → default. Supported `config.toml` keys: `model`, `prompt`, `split_prompt`, `default_action` (`y`/`yes`, `e`/`edit`, `n`/`no`, `a`/`abort`), `judge_model`, `judge_prompt`, and `db`.
+Settings resolve as CLI flag → env var → `config.toml` → `prompts/{commit,split,judge}.md` → default. Supported `config.toml` keys: `model`, `prompt`, `split_prompt`, `default_action` (`y`/`yes`, `e`/`edit`, `n`/`no`, `a`/`abort`), `judge_model`, `judge_prompt`, and `db`. Relative prompt paths in `config.toml` resolve from the config directory.
 
 - `GCLLM_CONFIG`: path to `config.toml` (default: `~/.config/gcllm/config.toml`).
 - `GCLLM_MODEL`: default model for `gcllm` (fallback: `gemini/gemini-flash-lite-latest`).

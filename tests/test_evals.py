@@ -13,14 +13,27 @@ from gcllm import evals, git
 
 @given(
     kind=st.sampled_from(evals.ALLOWED_TYPES),
+    scope=st.one_of(
+        st.none(),
+        st.text(
+            alphabet=st.characters(whitelist_categories=("Ll", "Nd"), whitelist_characters="-_"),
+            min_size=1,
+            max_size=10,
+        ),
+    ),
+    breaking=st.booleans(),
     desc=st.text(
         alphabet=st.characters(whitelist_categories=("Ll", "Nd"), whitelist_characters=" -_"),
         min_size=1,
-        max_size=50,
+        max_size=40,
     ).filter(lambda s: bool(s.strip()) and not s.startswith(" ") and not s.endswith(".")),
 )
-def test_check_format_accepts_valid_conventional_subjects(kind: str, desc: str) -> None:
-    subject = f"{kind}: {desc}"
+def test_check_format_accepts_valid_conventional_subjects(
+    kind: str, scope: str | None, breaking: bool, desc: str
+) -> None:
+    scope_part = f"({scope})" if scope is not None else ""
+    bang = "!" if breaking else ""
+    subject = f"{kind}{scope_part}{bang}: {desc}"
     result = evals.check_format(subject)
     assert result.passed is True
     assert result.score == 1.0

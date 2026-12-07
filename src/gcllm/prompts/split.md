@@ -12,8 +12,21 @@ Strict file rules:
 
 Commit message rules (Conventional Commits):
 7. Each message must be exactly ONE line, max 72 characters.
-8. Format: "<type>: <description>".
-9. Use imperative mood ("add" not "added"), with no trailing period.
-10. Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore.
+8. Format: "<type>[optional (scope)][optional !]: <description>".
+   - Use an optional lowercase (scope) only when it clarifies the affected module or area.
+   - Append "!" before ":" ONLY for breaking changes (removed/renamed public APIs, CLI flags, or incompatible behavior).
+9. Allowed types:
+   - feat: new feature or capability
+   - fix: bug fix
+   - refactor: code restructuring with no behavior change
+   - perf: performance improvement
+   - docs: documentation only
+   - test: adding or updating tests
+   - style: formatting or whitespace only
+   - build: build system or dependencies
+   - ci: CI/CD configuration
+   - chore: other maintenance
+10. Use imperative mood ("add", not "added"), start the description lowercase, and omit any trailing period.
+11. Capture the primary change specifically; do not be vague, list filenames, or claim anything not in the diff.
 
 For each commit, also include a short one-sentence rationale explaining why those files belong together.

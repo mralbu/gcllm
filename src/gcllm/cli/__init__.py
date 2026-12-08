@@ -16,7 +16,7 @@ from .. import db as db_mod
 from .. import evals as evals_mod
 from .. import git, runner
 from .. import split as split_mod
-from ._common import effective_db, load_config
+from ._common import db_option, effective_db, load_config
 from .config import config_group
 from .evals import evals_group
 
@@ -83,18 +83,15 @@ def _log_live_outcome(
 )
 @click.option("-p", "--prompt", "prompt_name", help="Prompt name or .md path.")
 @click.option("--no-log", is_flag=True, help="Do not record this commit in the SQLite database.")
-@click.option("--db", "db_path", type=click.Path(path_type=Path), help="SQLite DB path override.")
+@db_option
 @click.pass_context
 def cli(
     ctx: click.Context,
     model: str | None,
     prompt_name: str | None,
     no_log: bool,
-    db_path: Path | None,
 ) -> None:
     """Draft a commit message, confirm or edit, commit, and log the outcome."""
-    ctx.ensure_object(dict)
-    ctx.obj["db_path"] = db_path
     if ctx.invoked_subcommand is not None:
         return
     cfg = load_config()

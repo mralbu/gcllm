@@ -8,11 +8,12 @@ import click
 
 from .. import db as db_mod
 from .. import evals, git, runner
-from ._common import effective_db, fmt_pct, fmt_score, load_config
+from ._common import db_option, effective_db, fmt_pct, fmt_score, load_config
 from .db import evals_db_group
 
 
 @click.group("evals")
+@db_option
 def evals_group() -> None:
     """Import commits, benchmark models, hand-review drafts, judge, and report."""
 
@@ -86,6 +87,7 @@ def _import_repos(
 )
 @click.option("--author", help="Only import commits matching this author string.")
 @click.option("--all-authors", is_flag=True, help="Import commits from all authors, not just you.")
+@db_option
 @click.pass_context
 def import_cmd(
     ctx: click.Context,
@@ -128,6 +130,7 @@ def import_cmd(
 )
 @click.option("-p", "--prompt", "prompt_name", help="Prompt name or .md path.")
 @click.option("--limit", type=int, help="Maximum number of commits to evaluate.")
+@db_option
 @click.pass_context
 def eval_cmd(ctx: click.Context, model: str, prompt_name: str | None, limit: int | None) -> None:
     """Run MODEL across all logged commits not yet evaluated for this model and prompt."""
@@ -159,6 +162,7 @@ def eval_cmd(ctx: click.Context, model: str, prompt_name: str | None, limit: int
 @evals_group.command("review")
 @click.option("-m", "--model", help="Only review runs from this model.")
 @click.option("--limit", default=25, show_default=True, help="Maximum runs to review.")
+@db_option
 @click.pass_context
 def review_cmd(ctx: click.Context, model: str | None, limit: int) -> None:
     """Interactively hand-grade drafts for error analysis and judge calibration."""
@@ -212,6 +216,7 @@ def review_cmd(ctx: click.Context, model: str | None, limit: int) -> None:
 )
 @click.option("-p", "--prompt", "prompt_name", help="Judge prompt name or path.")
 @click.option("--limit", type=int, help="Maximum runs to grade.")
+@db_option
 @click.pass_context
 def judge_cmd(
     ctx: click.Context, judge_model: str | None, prompt_name: str | None, limit: int | None
@@ -249,6 +254,7 @@ def judge_cmd(
 
 @evals_group.command("report")
 @click.option("--csv", "csv_path", type=click.Path(path_type=Path), help="Write summary CSV.")
+@db_option
 @click.pass_context
 def report_cmd(ctx: click.Context, csv_path: Path | None) -> None:
     """Show model x prompt summary: rule pass rate, human pass rate, judge score, latency."""

@@ -805,3 +805,40 @@ def test_draft_respects_configured_backend_and_prefix_override(
     assert res.exit_code == 0, res.output
 
     assert seen_models == ["claude", "claude:haiku", "llm:qwen3:1.7b"]
+
+
+def test_db_option_accepted_on_evals_and_db_subcommands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_file = tmp_path / "custom.db"
+    outer_db = tmp_path / "outer.db"
+    cli_runner = CliRunner()
+
+    for args in (
+        ["evals", "--db", str(db_file), "db", "path"],
+        ["evals", "db", "--db", str(db_file), "path"],
+        ["evals", "db", "path", "--db", str(db_file)],
+        ["--db", str(outer_db), "evals", "db", "path", "--db", str(db_file)],
+    ):
+        res = cli_runner.invoke(cli.cli, args)
+        assert res.exit_code == 0, res.output
+        assert res.output.strip() == str(db_file)
+
+    repo = _init_repo_with_commit(tmp_path / "repo")
+    monkeypatch.setattr(
+        runner,
+        "generate_commit",
+        lambda *_, **__: runner.Generation(text="feat: add hello script", latency_ms=50),
+    )
+
+    res = cli_runner.invoke(cli.cli, ["evals", "import", str(repo), "--db", str(db_file)])
+    assert res.exit_code == 0, res.output
+    assert "Imported 1 commit(s)." in res.output
+
+    res = cli_runner.invoke(cli.cli, ["evals", "run", "-m", "test-model", "--db", str(db_file)])
+    assert res.exit_code == 0, res.output
+    assert "PASS (50 ms) feat: add hello script" in res.output
+
+    res = cli_runner.invoke(cli.cli, ["evals", "report", "--db", str(db_file)])
+    assert res.exit_code == 0, res.output
+    assert "test-model" in res.output

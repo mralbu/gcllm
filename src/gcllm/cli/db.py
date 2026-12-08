@@ -5,7 +5,7 @@ import sys
 import click
 
 from .. import db as db_mod
-from ._common import effective_db, fmt_size, load_config
+from ._common import db_option, effective_db, fmt_size, load_config
 
 
 def _fmt_timestamp(iso: str) -> str:
@@ -69,11 +69,13 @@ def _echo_commit_detail(detail: db_mod.CommitDetail, *, show_diff: bool) -> None
 
 
 @click.group("db")
+@db_option
 def evals_db_group() -> None:
     """Inspect, edit, or clear the SQLite evaluation database."""
 
 
 @evals_db_group.command("path")
+@db_option
 @click.pass_context
 def db_path_cmd(ctx: click.Context) -> None:
     """Print the resolved path to the SQLite database."""
@@ -81,6 +83,7 @@ def db_path_cmd(ctx: click.Context) -> None:
 
 
 @evals_db_group.command("stats")
+@db_option
 @click.pass_context
 def db_stats_cmd(ctx: click.Context) -> None:
     """Show database size and row counts by table, model, and grader."""
@@ -108,6 +111,7 @@ def db_stats_cmd(ctx: click.Context) -> None:
 @click.option("--source", type=click.Choice(["live", "import"]), help="Filter by commit source.")
 @click.option("--repo", help="Filter by repository name.")
 @click.option("-m", "--model", help="Only show commits evaluated by this model.")
+@db_option
 @click.pass_context
 def db_log_cmd(
     ctx: click.Context,
@@ -147,6 +151,7 @@ def db_log_cmd(
 @evals_db_group.command("show")
 @click.argument("commit_id", type=int, required=False)
 @click.option("--diff", "show_diff", is_flag=True, help="Include the full diff.")
+@db_option
 @click.pass_context
 def db_show_cmd(ctx: click.Context, commit_id: int | None, show_diff: bool) -> None:
     """Show details, drafts, and grades for a commit (defaults to the most recent)."""
@@ -162,6 +167,7 @@ def db_show_cmd(ctx: click.Context, commit_id: int | None, show_diff: bool) -> N
 
 @evals_db_group.command("datasette")
 @click.option("--no-open", is_flag=True, help="Do not automatically open the browser.")
+@db_option
 @click.pass_context
 def db_datasette_cmd(ctx: click.Context, no_open: bool) -> None:
     """Inspect the database in Datasette (uses `datasette` or `uvx datasette`)."""
@@ -176,6 +182,7 @@ def db_datasette_cmd(ctx: click.Context, no_open: bool) -> None:
 
 
 @evals_db_group.command("shell")
+@db_option
 @click.pass_context
 def db_shell_cmd(ctx: click.Context) -> None:
     """Open an interactive `sqlite3` shell on the database."""
@@ -194,6 +201,7 @@ def db_shell_cmd(ctx: click.Context) -> None:
 @click.option("--model", help="Delete all runs (and their grades) for this model.")
 @click.option("--all", "clear_all", is_flag=True, help="Delete all commits, runs, and grades.")
 @click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompt.")
+@db_option
 @click.pass_context
 def db_clear_cmd(
     ctx: click.Context,

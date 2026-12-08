@@ -1,11 +1,29 @@
 """Shared CLI helpers for configuration loading, DB resolution, and formatting."""
 
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import click
 
 from .. import config as config_mod
+
+
+def _set_db_path(ctx: click.Context, _param: click.Parameter, value: Path | None) -> None:
+    if value is not None:
+        ctx.ensure_object(dict)["db_path"] = value
+
+
+def db_option[F: Callable[..., Any]](func: F) -> F:
+    """Attach the `--db` option, storing any override in `ctx.obj['db_path']`."""
+    return click.option(
+        "--db",
+        type=click.Path(path_type=Path),
+        expose_value=False,
+        callback=_set_db_path,
+        help="SQLite DB path override.",
+    )(func)
 
 
 def load_config() -> config_mod.Config:
@@ -17,7 +35,7 @@ def load_config() -> config_mod.Config:
 
 
 def effective_db(ctx: click.Context, cfg: config_mod.Config) -> Path:
-    override: Path | None = ctx.obj["db_path"]
+    override: Path | None = (ctx.obj or {}).get("db_path")
     return override if override is not None else cfg.db_path
 
 

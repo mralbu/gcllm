@@ -20,7 +20,7 @@ description: Draft git commit messages via `llm`, log outcomes to SQLite, and be
 - `gcllm completions <bash|zsh|fish>` — Print shell completion script.
 - `gcllm skill [--install] [--skills-dir DIR]` — Print (or install) this agent skill guide.
 
-Note: `--db PATH` is a top-level option and must precede subcommands (e.g. `gcllm --db PATH evals db stats`).
+Note: `--db PATH` can be passed at the top level or on `evals` / `evals db` subcommands (e.g. `gcllm --db PATH evals db stats` or `gcllm evals db stats --db PATH`).
 
 ## Model backends
 

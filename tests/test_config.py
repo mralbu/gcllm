@@ -57,7 +57,7 @@ def test_ensure_file_creates_valid_starter(tmp_path: Path) -> None:
     assert '# backend = "llm"' in text
     assert '# prompt = "commit"' in text
     assert '# split_prompt = "split"' in text
-    assert '# default_action = "n"' in text
+    assert '# default_action = "y"' in text
     assert '# judge_model = "gemini/gemini-flash-latest"' in text
     assert '# judge_prompt = "judge"' in text
 
@@ -154,7 +154,7 @@ def test_default_action_precedence_and_validation(
     monkeypatch.setenv("GCLLM_CONFIG", str(cfg_file))
     monkeypatch.delenv("GCLLM_DEFAULT_ACTION", raising=False)
 
-    assert config.load().default_action == config.Setting("n", "default")
+    assert config.load().default_action == config.Setting("y", "default")
 
     cfg_file.write_text('default_action = "edit"\n', encoding="utf-8")
     assert config.load().default_action == config.Setting("e", "config")

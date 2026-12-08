@@ -16,12 +16,12 @@ gcllm
 ```text
 feat: add retry backoff to webhook delivery
 
-Commit? [y]es / [e]dit / [n]o / [a]bort [n]:
+Commit? [y]es / [e]dit / [n]o / [a]bort [y]:
 ```
 
-- **`y`** — commit immediately with the drafted message.
+- **`y`** — commit immediately with the drafted message (default; see [Configuration](configuration.md) to change `default_action`).
 - **`e`** — open the draft in your git editor (`git commit -e`) so you can tweak it before committing.
-- **`n`** or **`a`** — abort without committing (default; see [Configuration](configuration.md) to change `default_action`).
+- **`n`** or **`a`** — abort without committing.
 
 Every run is recorded in your local SQLite database along with whether you **accepted**, **edited**, or **aborted** the draft, plus a deterministic format check. Pass `--no-log` to skip logging a single commit:
 

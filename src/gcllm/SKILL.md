@@ -7,7 +7,7 @@ description: Draft git commit messages via `llm`, log outcomes to SQLite, and be
 
 ## Commands
 
-- `gcllm [-m MODEL] [-p PROMPT] [--no-log] [--db PATH]` — Draft a commit message for staged changes, prompt to accept (`y`), edit (`e`), or abort (`n`/`a`, default `n`, configurable via `default_action`), and log the outcome (`accepted`, `edited`, or `aborted`).
+- `gcllm [-m MODEL] [-p PROMPT] [--no-log] [--db PATH]` — Draft a commit message for staged changes, prompt to accept (`y`, default), edit (`e`), or abort (`n`/`a`; configurable via `default_action`), and log the outcome (`accepted`, `edited`, or `aborted`).
 - `gcllm draft [-m MODEL] [-p PROMPT]` — Draft a commit message to stdout from piped stdin (e.g. `git diff HEAD~1 | gcllm draft`) or staged changes when stdin is a TTY or `/dev/null`, without committing or logging.
 - `gcllm split [-m MODEL] [-p PROMPT] [--dry-run] [-y|--yes]` — Inspect all working-tree changes (staged, unstaged, and untracked), propose a file-level sequence of atomic commits, and confirm once before resetting the index and committing each group.
 - `gcllm evals import [REPOS...] [--jsonl FILE] [--limit N] [--author TEXT] [--all-authors]` — Import historical commits from git repositories (default 100 per repo) or a JSONL dataset (`diff` required; optional `repo`/`project`, `sha`/`hash`, `message`/`human_message`, `diff_stat`, `created_at`/`date`) into SQLite.
@@ -37,6 +37,6 @@ Settings resolve as CLI flag → env var → `config.toml` → `prompts/{commit,
 - `GCLLM_CONFIG`: path to `config.toml` (default: `~/.config/gcllm/config.toml`).
 - `GCLLM_BACKEND`: default backend for unprefixed models (`llm`, `claude`, or `agy`; fallback: `llm`).
 - `GCLLM_MODEL`: default model for `gcllm` (fallback: `gemini/gemini-flash-lite-latest` for `llm`, or the backend's default).
-- `GCLLM_DEFAULT_ACTION`: default commit prompt action (`y`/`yes`, `e`/`edit`, `n`/`no`, `a`/`abort`; fallback: `n`).
+- `GCLLM_DEFAULT_ACTION`: default commit prompt action (`y`/`yes`, `e`/`edit`, `n`/`no`, `a`/`abort`; fallback: `y`).
 - `GCLLM_JUDGE`: default model for `gcllm evals judge` (fallback: `gemini/gemini-flash-latest` for `llm`, or the backend's default).
 - `GCLLM_DB`: SQLite database path (default: `~/.local/share/gcllm/gcllm.db`).

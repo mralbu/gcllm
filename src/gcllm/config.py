@@ -9,7 +9,7 @@ from pathlib import Path
 from . import db as db_mod
 from . import runner
 
-DEFAULT_ACTION = "n"
+DEFAULT_ACTION = "y"
 ACTION_ALIASES: dict[str, str] = {
     "y": "y",
     "yes": "y",

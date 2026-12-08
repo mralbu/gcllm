@@ -228,8 +228,8 @@ def test_config_edit_prompt_and_prompt_builtin_flag(
     assert "--builtin only applies" in res.output
 
 
-@pytest.mark.parametrize("user_input", ["\n", "n\n", "a\n"])
-def test_live_commit_abort_and_default_no(
+@pytest.mark.parametrize("user_input", ["n\n", "a\n"])
+def test_live_commit_abort(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, user_input: str
 ) -> None:
     repo = _init_repo_with_commit(tmp_path / "repo")
@@ -258,8 +258,9 @@ def test_live_commit_abort_and_default_no(
     assert rows[0]["outcome"] == "aborted"
 
 
-def test_live_commit_accept_commits_without_editor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("user_input", ["\n", "y\n"])
+def test_live_commit_accept_and_default_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, user_input: str
 ) -> None:
     repo = _init_repo_with_commit(tmp_path / "repo")
     (repo / "new.py").write_text("x = 1\n", encoding="utf-8")
@@ -276,8 +277,9 @@ def test_live_commit_accept_commits_without_editor(
         lambda *_, **__: runner.Generation(text="feat: add new module", latency_ms=90),
     )
 
-    res = CliRunner().invoke(cli.cli, ["--db", str(db_file)], input="y\n")
+    res = CliRunner().invoke(cli.cli, ["--db", str(db_file)], input=user_input)
     assert res.exit_code == 0, res.output
+    assert "[y]:" in res.output
     assert git.head_sha(repo) != before
 
     with db.Database(db_file) as database:

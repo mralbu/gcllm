@@ -1,0 +1,1015 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>gcllm — docs &amp; tutorials</title>
+  <meta name="description" content="Draft git commit messages via llm, split messy working trees into atomic commits, and benchmark small models on your own git history.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 9' shape-rendering='crispEdges'%3E%3Cpath fill='%2318181b' d='M2 1h4v1H2zM1 2h1v3H1zM5 2h1v5H5zM2 5h3v1H2zM2 7h3v1H2z'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #fafafa;
+      --bg-elevated: #ffffff;
+      --bg-code: #f4f4f5;
+      --bg-term: #18181b;
+      --fg: #18181b;
+      --fg-muted: #52525b;
+      --fg-subtle: #71717a;
+      --fg-term: #f4f4f5;
+      --fg-term-muted: #a1a1aa;
+      --border: #e4e4e7;
+      --border-strong: #d4d4d8;
+      --accent: #0f766e;
+      --accent-soft: rgba(15, 118, 110, 0.08);
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --radius: 8px;
+      --sidebar-w: 230px;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #09090b;
+      --bg-elevated: #111114;
+      --bg-code: #18181b;
+      --bg-term: #0f0f12;
+      --fg: #f4f4f5;
+      --fg-muted: #a1a1aa;
+      --fg-subtle: #71717a;
+      --fg-term: #f4f4f5;
+      --fg-term-muted: #a1a1aa;
+      --border: #27272a;
+      --border-strong: #3f3f46;
+      --accent: #2dd4bf;
+      --accent-soft: rgba(45, 212, 191, 0.1);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      scroll-padding-top: 76px;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    code, pre {
+      font-family: var(--font-mono);
+    }
+
+    code {
+      font-size: 0.86em;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 0.12em 0.38em;
+    }
+
+    /* Top bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(10px);
+      background: color-mix(in srgb, var(--bg) 86%, transparent);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--fg);
+      font-weight: 600;
+    }
+
+    .brand:hover {
+      text-decoration: none;
+    }
+
+    .brand svg {
+      height: 24px;
+      width: auto;
+      display: block;
+    }
+
+    .brand-tag {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--fg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 1px 8px;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .nav-link {
+      font-size: 13.5px;
+      color: var(--fg-muted);
+      font-weight: 500;
+    }
+
+    .nav-link:hover {
+      color: var(--fg);
+      text-decoration: none;
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--fg-muted);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s;
+    }
+
+    .icon-btn:hover {
+      border-color: var(--border-strong);
+      color: var(--fg);
+    }
+
+    .mobile-menu-btn {
+      display: none;
+    }
+
+    /* Layout */
+    .shell {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+      display: grid;
+      grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+      gap: 48px;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      position: sticky;
+      top: 56px;
+      height: calc(100vh - 56px);
+      overflow-y: auto;
+      padding: 32px 0 48px;
+      border-right: 1px solid var(--border);
+      padding-right: 20px;
+    }
+
+    .nav-group {
+      margin-bottom: 24px;
+    }
+
+    .nav-group-title {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--fg-subtle);
+      margin: 0 0 8px;
+    }
+
+    .nav-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .nav-list a {
+      display: block;
+      padding: 5px 10px;
+      margin: 1px 0;
+      border-radius: 6px;
+      font-size: 13.5px;
+      color: var(--fg-muted);
+      transition: background 0.12s, color 0.12s;
+    }
+
+    .nav-list a:hover {
+      background: var(--bg-code);
+      color: var(--fg);
+      text-decoration: none;
+    }
+
+    .nav-list a.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    /* Main content */
+    .main {
+      padding: 40px 0 96px;
+      min-width: 0;
+    }
+
+    .hero {
+      padding-bottom: 36px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 44px;
+    }
+
+    .hero-logo {
+      height: 56px;
+      width: auto;
+      display: block;
+      margin-bottom: 18px;
+    }
+
+    .hero h1 {
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      line-height: 1.25;
+      margin: 0 0 12px;
+    }
+
+    .hero-sub {
+      font-size: 16px;
+      color: var(--fg-muted);
+      max-width: 62ch;
+      margin: 0 0 24px;
+    }
+
+    .install-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      max-width: 560px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 12px 10px 16px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+
+    .install-bar code {
+      background: none;
+      border: none;
+      padding: 0;
+      font-size: 13.5px;
+      color: var(--fg);
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+
+    .install-prompt {
+      color: var(--fg-subtle);
+      user-select: none;
+      margin-right: 6px;
+    }
+
+    /* Interactive terminal walkthrough */
+    .walkthrough {
+      margin-top: 28px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      background: var(--bg-term);
+      color: var(--fg-term);
+    }
+
+    .walkthrough-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 8px 12px;
+      background: #141417;
+      border-bottom: 1px solid #27272a;
+      overflow-x: auto;
+    }
+
+    .tab-btn {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--fg-term-muted);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .tab-btn:hover {
+      color: var(--fg-term);
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    .tab-btn[aria-selected="true"] {
+      background: #27272a;
+      color: #ffffff;
+      border-color: #3f3f46;
+    }
+
+    .walkthrough-panel {
+      display: none;
+      padding: 18px 20px;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.6;
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    .walkthrough-panel.active {
+      display: block;
+    }
+
+    .t-dim { color: #71717a; }
+    .t-cmd { color: #f4f4f5; font-weight: 500; }
+    .t-ok { color: #34d399; }
+    .t-accent { color: #2dd4bf; }
+    .t-warn { color: #fbbf24; }
+
+    /* Sections */
+    section {
+      margin-bottom: 56px;
+    }
+
+    h2 {
+      font-size: 21px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      margin: 0 0 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    h3 {
+      font-size: 16px;
+      font-weight: 600;
+      margin: 28px 0 8px;
+    }
+
+    p {
+      margin: 0 0 14px;
+      color: var(--fg);
+    }
+
+    ul, ol {
+      margin: 0 0 16px;
+      padding-left: 22px;
+    }
+
+    li {
+      margin-bottom: 6px;
+    }
+
+    .step-badge {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-radius: 4px;
+      padding: 2px 7px;
+      margin-right: 8px;
+      vertical-align: middle;
+    }
+
+    /* Code blocks */
+    .code-wrap {
+      position: relative;
+      margin: 12px 0 18px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--bg-code);
+      overflow: hidden;
+    }
+
+    .code-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 12px;
+      border-bottom: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--fg-subtle);
+    }
+
+    .code-wrap pre {
+      margin: 0;
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--fg);
+    }
+
+    .copy-btn {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--fg-muted);
+      cursor: pointer;
+    }
+
+    .copy-btn:hover {
+      color: var(--fg);
+      border-color: var(--border-strong);
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      margin: 14px 0 20px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--bg-elevated);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    th {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fg-subtle);
+      background: var(--bg-code);
+    }
+
+    .callout {
+      border-left: 3px solid var(--accent);
+      background: var(--bg-elevated);
+      border-top: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      border-radius: 0 var(--radius) var(--radius) 0;
+      padding: 12px 16px;
+      margin: 16px 0 20px;
+      font-size: 14px;
+      color: var(--fg-muted);
+    }
+
+    .callout strong {
+      color: var(--fg);
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding-top: 24px;
+      font-size: 13px;
+      color: var(--fg-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    @media (max-width: 860px) {
+      .shell {
+        grid-template-columns: 1fr;
+        gap: 0;
+      }
+
+      .mobile-menu-btn {
+        display: inline-flex;
+      }
+
+      .sidebar {
+        display: none;
+        position: fixed;
+        top: 56px;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: auto;
+        z-index: 35;
+        background: var(--bg);
+        border-right: none;
+        padding: 20px 24px 40px;
+      }
+
+      .sidebar.open {
+        display: block;
+      }
+
+      .main {
+        padding-top: 28px;
+      }
+    }
+  </style>
+  <script>
+    (function () {
+      var saved = localStorage.getItem("gcllm-theme");
+      var dark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+      document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    })();
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top" aria-label="gcllm home">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 11" shape-rendering="crispEdges" aria-hidden="true">
+          <path fill="currentColor" d="M2 3h4v1h-4zM1 4h1v3h-1zM5 4h1v5h-1zM2 7h3v1h-3zM2 9h3v1h-3zM8 3h4v1h-4zM7 4h1v3h-1zM8 7h4v1h-4zM13 1h1v6h-1zM14 7h2v1h-2zM17 1h1v6h-1zM18 7h2v1h-2zM22 3h2v1h-2zM25 3h2v1h-2zM21 4h1v4h-1zM24 4h1v4h-1zM27 4h1v4h-1z"/>
+        </svg>
+        <span class="brand-tag">docs</span>
+      </a>
+      <div class="topbar-actions">
+        <a class="nav-link" href="https://github.com/mralbu/gcllm">GitHub</a>
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle color theme">theme</button>
+        <button class="icon-btn mobile-menu-btn" id="menu-toggle" type="button" aria-label="Toggle navigation">menu</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell" id="top">
+    <aside class="sidebar" id="sidebar" aria-label="Documentation navigation">
+      <div class="nav-group">
+        <p class="nav-group-title">Start</p>
+        <ul class="nav-list">
+          <li><a href="#getting-started">Getting started</a></li>
+          <li><a href="#walkthrough">Interactive examples</a></li>
+        </ul>
+      </div>
+      <div class="nav-group">
+        <p class="nav-group-title">Tutorials</p>
+        <ul class="nav-list">
+          <li><a href="#tutorial-commit">1. Daily commit workflow</a></li>
+          <li><a href="#tutorial-split">2. Split a messy tree</a></li>
+          <li><a href="#tutorial-evals">3. Benchmark small models</a></li>
+        </ul>
+      </div>
+      <div class="nav-group">
+        <p class="nav-group-title">Reference</p>
+        <ul class="nav-list">
+          <li><a href="#configuration">Configuration &amp; prompts</a></li>
+          <li><a href="#database">SQLite &amp; Datasette</a></li>
+        </ul>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="hero">
+        <svg class="hero-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 11" shape-rendering="crispEdges" role="img" aria-label="gcllm logo">
+          <path fill="currentColor" d="M2 3h4v1h-4zM1 4h1v3h-1zM5 4h1v5h-1zM2 7h3v1h-3zM2 9h3v1h-3zM8 3h4v1h-4zM7 4h1v3h-1zM8 7h4v1h-4zM13 1h1v6h-1zM14 7h2v1h-2zM17 1h1v6h-1zM18 7h2v1h-2zM22 3h2v1h-2zM25 3h2v1h-2zM21 4h1v4h-1zM24 4h1v4h-1zM27 4h1v4h-1z"/>
+        </svg>
+        <h1>Example-driven guide to gcllm</h1>
+        <p class="hero-sub">
+          Draft Conventional Commit messages via <code>llm</code> (or <code>claude</code> / <code>agy</code>), split mixed working trees into atomic commits, and benchmark small models on your own git history.
+        </p>
+
+        <div class="install-bar">
+          <code><span class="install-prompt">$</span>uv tool install "git+https://github.com/mralbu/gcllm"</code>
+          <button class="copy-btn" type="button" data-copy='uv tool install "git+https://github.com/mralbu/gcllm"'>copy</button>
+        </div>
+
+        <div class="walkthrough" id="walkthrough">
+          <div class="walkthrough-tabs" role="tablist" aria-label="Example workflows">
+            <button class="tab-btn" role="tab" aria-selected="true" data-tab="commit">gcllm (commit)</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-tab="split">gcllm split</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-tab="evals">gcllm evals</button>
+          </div>
+          <div class="walkthrough-panel active" data-panel="commit"><span class="t-dim">$</span> <span class="t-cmd">git add -u &amp;&amp; gcllm -m qwen3:1.7b</span>
+<span class="t-accent">feat(webhook): add exponential retry backoff on 5xx responses</span>
+
+Commit? [y]es / [e]dit / [n]o / [a]bort [y]: <span class="t-ok">y</span>
+<span class="t-dim">[main 4a8c19e] feat(webhook): add exponential retry backoff on 5xx responses</span>
+<span class="t-dim"> 2 files changed, 38 insertions(+), 4 deletions(-)</span></div>
+          <div class="walkthrough-panel" data-panel="split"><span class="t-dim">$</span> <span class="t-cmd">gcllm split --dry-run</span>
+Proposed split (2 commits, 840 ms):
+
+<span class="t-accent">1. refactor: extract diff filtering helper</span>
+   - src/gcllm/git.py
+   - tests/test_git.py
+   <span class="t-dim">Why: Moves noise-file exclusion into a shared helper with its unit tests.</span>
+
+<span class="t-accent">2. docs: document split workflow</span>
+   - docs/split.md
+   <span class="t-dim">Why: Standalone documentation update.</span></div>
+          <div class="walkthrough-panel" data-panel="evals"><span class="t-dim">$</span> <span class="t-cmd">gcllm evals report</span>
+Model                             Prompt          N   Rules   Human   Judge  Med ms
+────────────────────────────────────────────────────────────────────────────────────
+gemini/gemini-flash-lite-latest   commit@a1b2c3  50   98.0%   92.0%    0.91     410
+qwen3:1.7b                        commit@a1b2c3  50   94.0%   84.0%    0.84     690
+qwen3:0.6b                        commit@a1b2c3  50   78.0%   64.0%    0.68     320</div>
+        </div>
+      </div>
+
+      <section id="getting-started">
+        <h2>Getting started</h2>
+        <p>
+          <code>gcllm</code> delegates inference to Simon Willison's <a href="https://llm.datasette.io/"><code>llm</code></a> CLI subprocess so any plugin or API key you already configured works automatically. It also supports <code>claude</code> and <code>agy</code> CLI backends.
+        </p>
+        <ul>
+          <li>Python 3.13+ and <code>git</code></li>
+          <li><code>llm</code> on your <code>PATH</code> with a model plugin (e.g. <code>llm-gemini</code>, <code>llm-ollama</code>, <code>llm-gguf</code>) — or <code>claude</code> / <code>agy</code></li>
+        </ul>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>shell — verify setup</span>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+          <pre>uv tool install "git+https://github.com/mralbu/gcllm"
+gcllm config show</pre>
+        </div>
+      </section>
+
+      <section id="tutorial-commit">
+        <h2>1. Daily commit workflow</h2>
+        <p>
+          Stage changes as usual and run <code>gcllm</code>. Every run is logged to SQLite with your action (<code>accepted</code>, <code>edited</code>, or <code>aborted</code>) and a deterministic format check.
+        </p>
+
+        <h3><span class="step-badge">Example A</span>Interactive commit</h3>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>shell</span>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+          <pre>git add -u
+gcllm                              # draft, then accept (y), edit (e), or abort (n/a)
+gcllm --no-log                     # skip SQLite logging for this commit</pre>
+        </div>
+
+        <h3><span class="step-badge">Example B</span>Switch models or CLI backends</h3>
+        <p>
+          Unprefixed models use your configured default backend (<code>llm</code>). Prefix a model spec with <code>claude:</code>, <code>agy:</code>, or <code>llm:</code> to route a single command elsewhere:
+        </p>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>shell</span>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+          <pre>gcllm -m qwen3:1.7b                # local Ollama model via `llm`
+gcllm -m claude:haiku              # Claude CLI with haiku
+gcllm -m agy:gemini-flash          # agy CLI with gemini-flash
+gcllm -p ./my-prompt.md            # one-off custom prompt file</pre>
+        </div>
+
+        <h3><span class="step-badge">Example C</span>Pipe any diff without committing</h3>
+        <p>
+          Use <code>gcllm draft</code> in scripts, hooks, or to summarize past commits:
+        </p>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>shell</span>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+          <pre>gcllm draft                        # draft from staged changes
+git diff HEAD~1 | gcllm draft      # draft from any piped diff
+git show abc1234 | gcllm draft -m qwen3:1.7b</pre>
+        </div>
+
+        <div class="callout">
+          <strong>Automatic diff hygiene:</strong> <code>gcllm</code> sends <code>git diff --staged --stat</code> alongside the diff, excludes lock/minified files (<code>*.lock</code>, <code>go.sum</code>, <code>*.min.js</code>, <code>*.map</code>, <code>*.snap</code>), caps input at 24,000 characters, and strips <code>&lt;think&gt;</code> blocks and Markdown fences.
+        </div>
+      </section>
+
+      <section id="tutorial-split">
+        <h2>2. Split a messy working tree</h2>
+        <p>
+          When your working tree mixes a refactor, a bugfix, and docs updates, <code>gcllm split</code> inspects staged, unstaged, and untracked files and proposes an ordered sequence of atomic commits.
+        </p>
+
+        <h3><span class="step-badge">Step 1</span>Preview the plan with <code>--dry-run</code></h3>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>shell</span>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+          <pre>gcllm split --dry-run</pre>
+        </div>
+        <p>
+          <code>gcllm</code> validates that every changed file is assigned to <strong>exactly one</strong> commit (no missing, duplicated, or invented paths) and warns if any proposed message fails Conventional Commit checks.
+        </p>
+
+        <h3><span class="step-badge">Step 2</span>Apply the commits</h3>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>shell</span>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+          <pre>gcllm split                        # review plan and confirm once
+gcllm split -y                     # skip confirmation prompt
+gcllm split -m gemini/gemini-flash-latest</pre>
+        </div>
+
+        <div class="callout">
+          <strong>Notes:</strong> Grouping operates at the file level (it does not split hunks within a single file). Confirming resets the git index before staging each group in order, while leaving your working-tree file contents untouched.
+        </div>
+      </section>
+
+      <section id="tutorial-evals">
+        <h2>3. Benchmark small models</h2>
+        <p>
+          Before switching your daily driver to a smaller local model, test how well it performs on your own commit history and calibrate an LLM-as-a-judge against a small hand-labeled sample.
+        </p>
+
+        <h3><span class="step-badge">Step 1</span>Import commits or a JSONL dataset</h3>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>shell</span>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+          <pre># Import up to 100 of your own non-merge commits per repo
+gcllm evals import ~/git/repo-a ~/git/repo-b --limit 100
+
+# Or benchmark an external JSONL file (e.g. CommitBench) in a separate DB
+gcllm --db bench.db evals import --jsonl commitbench-100.jsonl --limit 50</pre>
+        </div>
+
+        <h3><span class="step-badge">Step 2</span>Run candidate models</h3>
+        <p>
+          Runs are resumable — re-running only evaluates commits missing for that <code>(model, prompt)</code> pair. Each draft is scored automatically against deterministic rules (single line, no fences, ≤72 chars, no trailing period, valid Conventional Commit prefix).
+        </p>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>shell</span>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+          <pre>gcllm evals run -m gemini/gemini-flash-lite-latest
+gcllm evals run -m qwen3:1.7b
+gcllm evals run -m qwen3:1.7b -p ./my-prompt.md --limit 50</pre>
+        </div>
+
+        <h3><span class="step-badge">Step 3</span>Hand-review a calibration sample</h3>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>shell</span>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+          <pre>gcllm evals review --limit 25</pre>
+        </div>
+        <p>
+          Press <code>y</code> (pass), <code>n</code> (fail), <code>d</code> (show diff up to 3,000 chars), <code>s</code> (skip), or <code>q</code> (quit).
+        </p>
+
+        <h3><span class="step-badge">Step 4</span>Grade with an LLM judge</h3>
+        <p>
+          The judge grades <code>accurate</code> (weight 2), <code>main_change</code> (weight 2), and <code>specific</code> (weight 1), and automatically prints calibration agreement against your hand labels:
+        </p>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>shell</span>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+          <pre>gcllm evals judge
+gcllm evals judge -m gemini/gemini-flash-latest --limit 50</pre>
+        </div>
+
+        <h3><span class="step-badge">Step 5</span>Compare models &amp; export</h3>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>shell</span>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+          <pre>gcllm evals report
+gcllm evals report --csv results.csv</pre>
+        </div>
+      </section>
+
+      <section id="configuration">
+        <h2>Configuration &amp; prompts</h2>
+        <p>
+          Settings resolve in order: <strong>CLI flag → environment variable → <code>config.toml</code> → built-in default</strong>.
+        </p>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>~/.config/gcllm/config.toml</span>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+          <pre>backend = "llm"
+model = "qwen3:1.7b"
+default_action = "e"
+judge_model = "gemini/gemini-flash-latest"</pre>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Key</th>
+                <th>Env var</th>
+                <th>Default</th>
+                <th>Purpose</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>backend</code></td>
+                <td><code>GCLLM_BACKEND</code></td>
+                <td><code>llm</code></td>
+                <td>Default CLI backend: <code>llm</code>, <code>claude</code>, or <code>agy</code></td>
+              </tr>
+              <tr>
+                <td><code>model</code></td>
+                <td><code>GCLLM_MODEL</code></td>
+                <td><code>gemini/gemini-flash-lite-latest</code></td>
+                <td>Default model for <code>gcllm</code>, <code>draft</code>, and <code>split</code></td>
+              </tr>
+              <tr>
+                <td><code>default_action</code></td>
+                <td><code>GCLLM_DEFAULT_ACTION</code></td>
+                <td><code>y</code></td>
+                <td>Default prompt choice (<code>y</code>, <code>e</code>, <code>n</code>, <code>a</code>)</td>
+              </tr>
+              <tr>
+                <td><code>judge_model</code></td>
+                <td><code>GCLLM_JUDGE</code></td>
+                <td><code>gemini/gemini-flash-latest</code></td>
+                <td>Judge model for <code>gcllm evals judge</code></td>
+              </tr>
+              <tr>
+                <td><code>db</code></td>
+                <td><code>GCLLM_DB</code></td>
+                <td><code>~/.local/share/gcllm/gcllm.db</code></td>
+                <td>SQLite database path</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Custom prompts, completions &amp; agent skill</h3>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>shell</span>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+          <pre>gcllm config edit commit           # copy (if needed) &amp; edit ~/.config/gcllm/prompts/commit.md
+gcllm config prompt commit --builtin
+gcllm completions zsh              # bash, zsh, or fish completions
+gcllm skill --install              # install SKILL.md for coding agents</pre>
+        </div>
+      </section>
+
+      <section id="database">
+        <h2>SQLite &amp; Datasette</h2>
+        <p>
+          All commits (<code>commits</code>), generations (<code>runs</code>), and rule/human/judge scores (<code>grades</code>) live in a single SQLite file. Inspect them directly from the CLI or in <a href="https://datasette.io/">Datasette</a>:
+        </p>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>shell</span>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+          <pre>gcllm evals db stats               # row counts by table, model, and grader
+gcllm evals db log -n 20           # recent commits and drafts
+gcllm evals db show 42 --diff      # inspect commit #42 with its diff
+gcllm evals db datasette           # launch interactive web browser
+gcllm evals db shell               # open sqlite3 shell</pre>
+        </div>
+      </section>
+
+      <footer>
+        <span>gcllm · MIT license</span>
+        <span>
+          <a href="https://github.com/mralbu/gcllm">mralbu/gcllm</a>
+        </span>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    // Theme toggle
+    var themeBtn = document.getElementById("theme-toggle");
+    function syncThemeLabel() {
+      var dark = document.documentElement.getAttribute("data-theme") === "dark";
+      themeBtn.textContent = dark ? "light" : "dark";
+    }
+    syncThemeLabel();
+    themeBtn.addEventListener("click", function () {
+      var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("gcllm-theme", next);
+      syncThemeLabel();
+    });
+
+    // Mobile sidebar toggle
+    var menuBtn = document.getElementById("menu-toggle");
+    var sidebar = document.getElementById("sidebar");
+    menuBtn.addEventListener("click", function () {
+      sidebar.classList.toggle("open");
+    });
+    sidebar.querySelectorAll("a").forEach(function (link) {
+      link.addEventListener("click", function () {
+        sidebar.classList.remove("open");
+      });
+    });
+
+    // Interactive walkthrough tabs
+    document.querySelectorAll(".tab-btn").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var target = btn.getAttribute("data-tab");
+        document.querySelectorAll(".tab-btn").forEach(function (b) {
+          b.setAttribute("aria-selected", b === btn ? "true" : "false");
+        });
+        document.querySelectorAll(".walkthrough-panel").forEach(function (p) {
+          p.classList.toggle("active", p.getAttribute("data-panel") === target);
+        });
+      });
+    });
+
+    // Copy buttons
+    document.querySelectorAll(".copy-btn").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var text = btn.getAttribute("data-copy");
+        if (!text) {
+          var wrap = btn.closest(".code-wrap");
+          var pre = wrap && wrap.querySelector("pre");
+          text = pre ? pre.textContent : "";
+        }
+        navigator.clipboard.writeText(text).then(function () {
+          var prev = btn.textContent;
+          btn.textContent = "copied";
+          setTimeout(function () { btn.textContent = prev; }, 1400);
+        });
+      });
+    });
+
+    // Scrollspy for sidebar links
+    var navLinks = Array.from(document.querySelectorAll(".sidebar .nav-list a"));
+    var sections = navLinks
+      .map(function (a) { return document.querySelector(a.getAttribute("href")); })
+      .filter(Boolean);
+
+    function updateActive() {
+      var scrollY = window.scrollY + 120;
+      var current = sections[0];
+      for (var i = 0; i < sections.length; i++) {
+        if (sections[i].offsetTop <= scrollY) {
+          current = sections[i];
+        }
+      }
+      navLinks.forEach(function (a) {
+        a.classList.toggle("active", current && a.getAttribute("href") === "#" + current.id);
+      });
+    }
+    window.addEventListener("scroll", updateActive, { passive: true });
+    updateActive();
+  </script>
+</body>
+</html>

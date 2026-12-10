@@ -54,4 +54,4 @@ gcllm evals report                 # compare rules, human pass rate, judge score
 
 ### Docs
 
-[Usage](docs/usage.md) · [Split](docs/split.md) · [Evals](docs/evals.md) · [Configuration](docs/configuration.md) · [Database](docs/database.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
+[Website](https://mralbu.github.io/gcllm) · [Usage](docs/usage.md) · [Split](docs/split.md) · [Evals](docs/evals.md) · [Configuration](docs/configuration.md) · [Database](docs/database.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
